@@ -52,21 +52,22 @@ def calcular_preco(
         p = novo
     preco = _terminar_em_90(p)
 
-    def _lucro(pr: Decimal) -> Decimal:
-        return pr - custo - comissao(pr) - frete(pr) - pr * cfg.imposto_pct
+    def _partes(pr: Decimal) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+        c, f, i = _q(comissao(pr)), _q(frete(pr)), _q(pr * cfg.imposto_pct)
+        return c, f, i, pr - custo - c - f - i
 
-    lucro = _lucro(preco)
+    c, f, i, lucro = _partes(preco)
     for _ in range(50):
         if lucro >= cfg.margem_minima_rs:
             break
         preco += 1
-        lucro = _lucro(preco)
+        c, f, i, lucro = _partes(preco)
     return ResultadoPreco(
         preco=preco,
         custo=custo,
-        comissao=_q(comissao(preco)),
-        frete=_q(frete(preco)),
-        imposto=_q(preco * cfg.imposto_pct),
-        lucro=_q(lucro),
+        comissao=c,
+        frete=f,
+        imposto=i,
+        lucro=lucro,
         abaixo_do_piso=lucro < cfg.margem_minima_rs,
     )
