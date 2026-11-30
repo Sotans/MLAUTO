@@ -19,6 +19,26 @@ MAX_FOTOS = 10
 MAX_CONCORRENTES = 20
 
 
+def com_atributos_fixos(atributos: list[AtributoValor], produto) -> list[AtributoValor]:
+    """Atributos do catálogo (SELLER_SKU, GTIN, BRAND) sempre prevalecem sobre os demais."""
+    fixos = {"SELLER_SKU": produto.sku}
+    if produto.ean:
+        fixos["GTIN"] = produto.ean
+    if produto.marca:
+        fixos["BRAND"] = produto.marca
+    attrs = [a for a in atributos if a.id not in fixos]
+    return attrs + [AtributoValor(id=k, value_name=v) for k, v in fixos.items()]
+
+
+def frete_fn_para(produto, ml, listing_type_id: str):
+    """Função preço -> frete, ou None se faltam peso/medidas."""
+    medidas = _medidas(produto)
+    if medidas is None:
+        return None
+    peso_g, dims = medidas
+    return lambda p: ml.custo_frete(p, peso_g, dims, listing_type_id)
+
+
 @dataclass
 class Dependencias:
     banco: Banco
@@ -128,22 +148,13 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
         _texto({"produto": dados_prod, "categoria": cat,
                 "atributos_categoria": _atributos_resumo(atributos),
                 "obrigatorios": obrigatorios, "concorrentes": concorrentes}), FichaTecnica)
-    fixos = {"SELLER_SKU": produto.sku}
-    if produto.ean:
-        fixos["GTIN"] = produto.ean
-    if produto.marca:
-        fixos["BRAND"] = produto.marca
-    attrs = [a for a in ficha.atributos if a.id not in fixos]
-    attrs += [AtributoValor(id=k, value_name=v) for k, v in fixos.items()]
+    attrs = com_atributos_fixos(ficha.atributos, produto)
 
     # 4. preço
-    medidas = _medidas(produto)
-    if medidas is None:
+    frete_fn = frete_fn_para(produto, ml, lt)
+    if frete_fn is None:
         aviso("frete", "sem peso/medidas para calcular frete", "bloqueia")
         frete_fn = lambda p: Decimal("0")  # noqa: E731
-    else:
-        peso_g, dims = medidas
-        frete_fn = lambda p: ml.custo_frete(p, peso_g, dims, lt)  # noqa: E731
     try:
         preco = preco_para_dict(calcular_preco(
             produto.custo, cfg.preco, lambda p: ml.comissao(p, cat, lt), frete_fn))

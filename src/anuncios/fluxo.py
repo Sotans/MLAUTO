@@ -2,9 +2,10 @@
 from decimal import Decimal
 from pathlib import Path
 
-from anuncios.agentes.esquemas import Rascunho
-from anuncios.agentes.gerador import Dependencias
+from anuncios.agentes.esquemas import Problema, Rascunho, preco_para_dict
+from anuncios.agentes.gerador import Dependencias, com_atributos_fixos, frete_fn_para
 from anuncios.db import Anuncio, Status
+from anuncios.preco import avaliar_preco
 from anuncios.regras import validar
 
 MSG_INDISPONIVEL = "Produto indisponível no fornecedor — anúncio não ativado"
@@ -49,8 +50,26 @@ def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | No
     produto = deps.banco.produto(a.sku)
     if produto is None:
         raise TransicaoInvalida(f"Produto {a.sku} não está no catálogo")
-    obrigatorios = deps.ml.atributos_obrigatorios(r.category_id)
-    r = r.model_copy(update={"problemas": validar(
+    cat, lt = r.category_id, r.listing_type_id
+    frete_fn = frete_fn_para(produto, deps.ml, lt)
+    extra: list[Problema] = []
+    if frete_fn is None:
+        extra.append(Problema(campo="frete", mensagem="sem peso/medidas para calcular frete",
+                              severidade="bloqueia"))
+        frete_fn = lambda p: Decimal("0")  # noqa: E731
+    try:
+        preco_atual = Decimal(str(r.preco["preco"]))
+    except Exception:
+        preco_atual = Decimal("0")
+    novo_preco = preco_para_dict(avaliar_preco(
+        preco_atual, produto.custo, deps.cfg.preco,
+        lambda p: deps.ml.comissao(p, cat, lt), frete_fn))
+    if novo_preco["preco"] == "0":
+        novo_preco["preco"] = str(preco_atual)  # mantém o valor informado para o editor ver
+    r = r.model_copy(update={"preco": novo_preco,
+                             "atributos": com_atributos_fixos(r.atributos, produto)})
+    obrigatorios = deps.ml.atributos_obrigatorios(cat)
+    r = r.model_copy(update={"problemas": extra + validar(
         r, produto, obrigatorios, deps.banco.eans_duplicados(), deps.cfg)})
     bloqueios = _bloqueios(r)
     if bloqueios:
@@ -98,6 +117,15 @@ def _recuperar_item(deps: Dependencias, sku: str) -> str | None:
         return None
 
 
+def _garantir_pausado(deps: Dependencias, item_id: str) -> None:
+    if deps.ml.status_item(item_id) == "paused":
+        return
+    deps.ml.mudar_status_item(item_id, "paused")
+    atual = deps.ml.status_item(item_id)
+    if atual != "paused":
+        raise RuntimeError(f"item {item_id} não está pausado (status: {atual})")
+
+
 def publicar(anuncio_id: int, deps: Dependencias) -> None:
     banco = deps.banco
     a = _anuncio(deps, anuncio_id,
@@ -108,18 +136,16 @@ def publicar(anuncio_id: int, deps: Dependencias) -> None:
     _checar_produto(deps, a.sku)
 
     item_id = a.ml_item_id
-    status = a.status
-    try:
-        if not item_id and status == Status.erro_publicacao:
+    if not item_id and a.status == Status.erro_publicacao:
+        try:
             achado = deps.ml.buscar_item_por_sku(a.sku)
             if achado:
                 item_id = achado
                 banco.mudar_status(anuncio_id, Status.publicado_pausado,
                                    "item existente adotado pelo SKU", ml_item_id=item_id)
-                status = Status.publicado_pausado
-    except Exception as e:
-        banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e))
-        return
+        except Exception as e:
+            banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e))
+            return
 
     if not item_id:
         try:
@@ -132,19 +158,11 @@ def publicar(anuncio_id: int, deps: Dependencias) -> None:
             banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e), **campos)
             return
         banco.mudar_status(anuncio_id, Status.publicado_pausado, "item criado", ml_item_id=item_id)
-        status = Status.publicado_pausado
-        try:
-            if resp.get("status") != "paused":
-                deps.ml.mudar_status_item(item_id, "paused")
-        except Exception as e:
-            banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e))
-            return
 
     try:
+        _garantir_pausado(deps, item_id)
         deps.ml.definir_descricao(item_id, r.descricao)
-        atual = deps.ml.status_item(item_id)
-        if atual != "paused":
-            raise RuntimeError(f"item {item_id} não está pausado (status: {atual})")
+        _garantir_pausado(deps, item_id)
     except Exception as e:
         banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e))
         return

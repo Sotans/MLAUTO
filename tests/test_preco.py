@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 
 from anuncios.config import ConfigPreco
-from anuncios.preco import _terminar_em_90, calcular_preco
+from anuncios.preco import _terminar_em_90, avaliar_preco, calcular_preco
 
 CFG = ConfigPreco(margem_alvo_pct=Decimal("0.30"), margem_minima_rs=Decimal("10"),
                   imposto_pct=Decimal("0.06"), listing_type_id="gold_special")
@@ -72,3 +72,26 @@ def test_abaixo_do_piso_frete_cresce_com_preco():
     r = calcular_preco(Decimal("50"), CFG, com, lambda p: p * Decimal("0.85"))
     assert r.abaixo_do_piso and r.lucro < CFG.margem_minima_rs
     assert r.lucro == r.preco - r.custo - r.comissao - r.frete - r.imposto
+
+
+def test_avaliar_preco_identidade_do_lucro():
+    r = avaliar_preco(Decimal("103.90"), Decimal("50"), CFG, com, fre)
+    assert r.preco == Decimal("103.90")
+    assert r.lucro == r.preco - r.custo - r.comissao - r.frete - r.imposto
+    assert r == calcular_preco(Decimal("50"), CFG, com, fre)
+
+
+def test_avaliar_preco_limite_do_piso():
+    ok = calcular_preco(Decimal("5"), CFG, com, fre)
+    assert not avaliar_preco(ok.preco, Decimal("5"), CFG, com, fre).abaixo_do_piso
+    abaixo = avaliar_preco(ok.preco - 1, Decimal("5"), CFG, com, fre)
+    assert abaixo.lucro < CFG.margem_minima_rs and abaixo.abaixo_do_piso
+    exato = avaliar_preco(Decimal("20"), Decimal("5"), ConfigPreco(
+        margem_alvo_pct=Decimal("0"), margem_minima_rs=Decimal("15"), imposto_pct=Decimal("0"),
+        listing_type_id="x"), lambda p: Decimal("0"), lambda p: Decimal("0"))
+    assert exato.lucro == Decimal("15") and not exato.abaixo_do_piso
+
+
+def test_avaliar_preco_custo_invalido_nao_levanta():
+    r = avaliar_preco(Decimal("10"), Decimal("0"), CFG, com, fre)
+    assert r.abaixo_do_piso and r.preco == 0

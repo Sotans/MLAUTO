@@ -47,6 +47,12 @@ class MLFalso:
         self.chamadas.append("obrigatorios")
         return ["BRAND"]
 
+    def comissao(self, preco, cat, lt):
+        return (preco * Decimal("0.12")).quantize(Decimal("0.01"))
+
+    def custo_frete(self, preco, peso_g, dims, lt):
+        return Decimal("20")
+
     def subir_imagem(self, caminho):
         self.chamadas.append(("subir_imagem", str(caminho)))
         return "PIC1"
@@ -56,6 +62,7 @@ class MLFalso:
         self.payloads.append(payload)
         if self.erro_criar:
             raise self.erro_criar
+        self.status_atual = self.status_criado
         return {"id": "MLB123", "status": self.status_criado}
 
     def definir_descricao(self, item_id, texto):
@@ -212,21 +219,16 @@ def test_publicar_recusa_produto_indisponivel(banco):
     assert "criar_item" not in ml.chamadas
 
 
-def test_publicar_recusa_rascunho_com_bloqueio_ou_abaixo_do_piso(banco):
-    for r in (rascunho(problemas=[Problema(campo="x", mensagem="m", severidade="bloqueia")]),
-              rascunho(preco={"preco": "10", "abaixo_do_piso": True})):
-        banco_ = banco
-        ml = MLFalso()
-        aid, deps = aprovado(banco_, ml, r=r) if banco_.anuncios() == [] else (None, None)
-        if aid is None:
-            banco_.upsert_produto(produto(sku="S2", sku_base="S2"))
-            aid = banco_.criar_anuncio("S2")
-            banco_.mudar_status(aid, Status.rascunho, rascunho_json=r.model_dump_json())
-            banco_.mudar_status(aid, Status.aprovado)
-            deps = Dependencias(banco_, ml, None, Config())
-        with pytest.raises(TransicaoInvalida):
-            publicar(aid, deps)
-        assert "criar_item" not in ml.chamadas
+@pytest.mark.parametrize("r", [
+    rascunho(problemas=[Problema(campo="x", mensagem="m", severidade="bloqueia")]),
+    rascunho(preco={"preco": "10", "abaixo_do_piso": True}),
+])
+def test_publicar_recusa_rascunho_com_bloqueio_ou_abaixo_do_piso(banco, r):
+    ml = MLFalso()
+    aid, deps = aprovado(banco, ml, r=r)
+    with pytest.raises(TransicaoInvalida):
+        publicar(aid, deps)
+    assert "criar_item" not in ml.chamadas
 
 
 def test_erro_apos_criar_item_sem_resposta_adota_item_existente(banco):
@@ -266,7 +268,7 @@ def test_retry_sem_id_adota_item_por_sku_e_pula_criar(banco):
 
 
 def test_item_nao_pausado_apos_descricao_vira_erro(banco):
-    ml = MLFalso(status_atual="active")
+    ml = MLFalso(status_criado="active")
     ml.mudar_status_item = lambda *a: None  # pausa não surte efeito
     aid, deps = aprovado(banco, ml)
     publicar(aid, deps)
@@ -341,3 +343,82 @@ def test_ativar_depois_de_resolver_indisponibilidade(banco):
     ativar(aid, deps)
     a = banco.anuncio(aid)
     assert a.status == Status.ativo and a.erro is None
+
+
+# ---- pausa sempre / recálculo de preço
+
+def test_retry_apos_falha_ao_pausar_termina_pausado(banco):
+    ml = MLFalso(status_criado="active")
+    original = ml.mudar_status_item
+    ml.mudar_status_item = lambda *a: (_ for _ in ()).throw(MLErro(500, "x"))
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.erro_publicacao and a.ml_item_id == "MLB123"
+    ml.mudar_status_item = original
+    publicar(aid, deps)
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+    assert ml.status_atual == "paused" and ml.chamadas.count("criar_item") == 1
+
+
+def test_adotar_item_ativo_por_sku_pausa(banco):
+    ml = MLFalso(achado_por_sku="MLB555", status_atual="active")
+    aid, deps = aprovado(banco, ml)
+    banco.mudar_status(aid, Status.erro_publicacao, erro="x")
+    publicar(aid, deps)
+    assert ("mudar_status_item", "MLB555", "paused") in ml.chamadas
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+
+
+def test_retry_com_item_ativo_apos_descricao_pausa(banco):
+    ml = MLFalso(falha_descricao=1)
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    ml.status_atual = "active"  # alguém ativou manualmente
+    publicar(aid, deps)
+    assert ml.status_atual == "paused"
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+
+
+def test_aprovar_preco_editado_abaixo_do_piso_recusa(banco):
+    aid, deps = montar(banco, MLFalso())
+    with pytest.raises(TransicaoInvalida, match="piso"):
+        aprovar(aid, deps, rascunho_editado=rascunho(
+            preco={"preco": "60.00", "abaixo_do_piso": False}))
+    assert banco.anuncio(aid).status == Status.rascunho
+
+
+def test_aprovar_recalcula_preco_com_custo_atual(banco):
+    aid, deps = montar(banco, MLFalso())
+    banco.upsert_produto(produto(custo=Decimal("190")))  # custo subiu depois do rascunho
+    with pytest.raises(TransicaoInvalida, match="piso"):
+        aprovar(aid, deps)
+
+
+def test_aprovar_guarda_preco_recalculado(banco):
+    aid, deps = montar(banco, MLFalso())
+    aprovar(aid, deps)
+    p = banco.anuncio(aid).rascunho["preco"]
+    assert p["abaixo_do_piso"] is False and p["custo"] == "50" and p["frete"] == "20.00"
+
+
+def test_aprovar_reaplica_atributos_do_catalogo(banco):
+    aid, deps = montar(banco, MLFalso())
+    aprovar(aid, deps, rascunho_editado=rascunho(atributos=[AtributoValor(id="BRAND", value_name="Outra")]))
+    attrs = {x["id"]: x["value_name"] for x in banco.anuncio(aid).rascunho["atributos"]}
+    assert attrs["SELLER_SKU"] == "S1" and attrs["GTIN"] == "7891234567895" and attrs["BRAND"] == "Acme"
+
+
+def test_aprovar_sem_medidas_bloqueia(banco):
+    aid, deps = montar(banco, MLFalso(), prod=produto(peso_kg=None))
+    with pytest.raises(TransicaoInvalida, match="frete"):
+        aprovar(aid, deps)
+
+
+def test_marcar_mapeado_produto_removido_nao_ativa(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    banco.marcar_removido("S1")
+    marcar_mapeado(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.mapeado and a.erro.startswith("Produto indisponível")

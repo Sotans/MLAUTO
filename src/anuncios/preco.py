@@ -34,6 +34,26 @@ def _terminar_em_90(p: Decimal) -> Decimal:
     return alvo
 
 
+def _partes(pr: Decimal, custo: Decimal, cfg: ConfigPreco, comissao, frete):
+    c, f, i = _q(comissao(pr)), _q(frete(pr)), _q(pr * cfg.imposto_pct)
+    return c, f, i, pr - custo - c - f - i
+
+
+def avaliar_preco(
+    preco: Decimal,
+    custo: Decimal,
+    cfg: ConfigPreco,
+    comissao: Callable[[Decimal], Decimal],
+    frete: Callable[[Decimal], Decimal],
+) -> ResultadoPreco:
+    """Decompõe um preço já definido (sem ajustá-lo) e confere o piso de margem."""
+    zero = Decimal("0")
+    if custo <= 0 or preco <= 0:
+        return ResultadoPreco(zero, zero, zero, zero, zero, zero, True)
+    c, f, i, lucro = _partes(preco, custo, cfg, comissao, frete)
+    return ResultadoPreco(preco, custo, c, f, i, lucro, lucro < cfg.margem_minima_rs)
+
+
 def calcular_preco(
     custo: Decimal,
     cfg: ConfigPreco,
@@ -52,16 +72,12 @@ def calcular_preco(
         p = novo
     preco = _terminar_em_90(p)
 
-    def _partes(pr: Decimal) -> tuple[Decimal, Decimal, Decimal, Decimal]:
-        c, f, i = _q(comissao(pr)), _q(frete(pr)), _q(pr * cfg.imposto_pct)
-        return c, f, i, pr - custo - c - f - i
-
-    c, f, i, lucro = _partes(preco)
+    c, f, i, lucro = _partes(preco, custo, cfg, comissao, frete)
     for _ in range(50):
         if lucro >= cfg.margem_minima_rs:
             break
         preco += 1
-        c, f, i, lucro = _partes(preco)
+        c, f, i, lucro = _partes(preco, custo, cfg, comissao, frete)
     return ResultadoPreco(
         preco=preco,
         custo=custo,
