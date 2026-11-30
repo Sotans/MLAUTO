@@ -249,6 +249,7 @@ def test_criar_item_429_ainda_repete(ml, esperas):
 @respx.mock
 def test_buscar_item_por_sku_encontrado(ml):
     rota = respx.get(f"{BASE}/users/42/items/search").respond(json={"results": ["MLB1", "MLB2"]})
+    respx.get(f"{BASE}/items/MLB1").respond(json={"id": "MLB1", "status": "paused"})
     assert ml.buscar_item_por_sku("SKU-1") == "MLB1"
     assert rota.calls[0].request.url.params["seller_sku"] == "SKU-1"
 
@@ -265,3 +266,26 @@ def test_corpo_200_nao_json_vira_mlerro(ml):
     with pytest.raises(MLErro) as e:
         ml.status_item("MLB7")
     assert e.value.status == 200 and "oops" in e.value.corpo
+
+
+@respx.mock
+def test_buscar_item_por_sku_ignora_fechados(ml):
+    respx.get(f"{BASE}/users/42/items/search").respond(json={"results": ["MLB1", "MLB2"]})
+    respx.get(f"{BASE}/items/MLB1").respond(json={"id": "MLB1", "status": "closed"})
+    respx.get(f"{BASE}/items/MLB2").respond(json={"id": "MLB2", "status": "active"})
+    assert ml.buscar_item_por_sku("SKU-1") == "MLB2"
+
+
+@respx.mock
+def test_buscar_item_por_sku_so_fechados_e_none(ml):
+    respx.get(f"{BASE}/users/42/items/search").respond(json={"results": ["MLB1"]})
+    respx.get(f"{BASE}/items/MLB1").respond(json={"id": "MLB1", "status": "closed"})
+    assert ml.buscar_item_por_sku("SKU-1") is None
+
+
+@respx.mock
+def test_mudar_status_item_closed(ml):
+    import json
+    rota = respx.put(f"{BASE}/items/MLB7").respond(json={})
+    ml.mudar_status_item("MLB7", "closed")
+    assert json.loads(rota.calls[0].request.content) == {"status": "closed"}

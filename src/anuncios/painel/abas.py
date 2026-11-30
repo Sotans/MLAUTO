@@ -221,6 +221,17 @@ def aba_aprovacao(deps: Dependencias) -> None:
         st.info("Nenhum rascunho aguardando aprovação.")
     for a in rascunhos:
         _cartao(deps, a)
+    rejeitados = deps.banco.anuncios(Status.rejeitado)
+    if rejeitados:
+        with st.expander(f"Rejeitados ({len(rejeitados)})"):
+            for a in rejeitados:
+                c1, c2 = st.columns([5, 1])
+                c1.markdown(f"**{_titulo(a)}** (`{a.sku}`): {a.erro or ''}")
+                if c2.button("Reabrir", key=f"reabrir_{a.id}",
+                             help="Volta para em_analise; analise de novo na aba Catálogo."):
+                    if executar(fluxo.reabrir, a.id, deps):
+                        avisar("success", f"{a.sku} reaberto; analise de novo na aba Catálogo.")
+                    st.rerun()
     aprovados = deps.banco.anuncios(Status.aprovado)
     st.divider()
     st.write(f"{len(aprovados)} anúncio(s) aprovado(s) prontos para publicar (ficam pausados no ML).")
@@ -274,10 +285,22 @@ def aba_mapeamento(deps: Dependencias) -> None:
     st.subheader("Erros de publicação")
     for a in deps.banco.anuncios(Status.erro_publicacao):
         c1, c2 = st.columns([5, 1])
-        c1.markdown(f"**{_titulo(a)}** (`{a.sku}`)")
+        c1.markdown(f"**{_titulo(a)}** (`{a.sku}`" + (f", `{a.ml_item_id}`" if a.ml_item_id else "") + ")")
         c1.error(a.erro or "Erro desconhecido")
+        if a.ml_item_id:
+            c1.warning("O item pode estar ativo no ML — confira no painel do Mercado Livre")
         if c2.button("Tentar de novo", key=f"retentar_{a.id}"):
             executar(fluxo.publicar, a.id, deps)
+            st.rerun()
+        if a.ml_item_id:
+            if c2.button("Descartar item no ML", key=f"descartar_{a.id}",
+                         help="Fecha o item no Mercado Livre (definitivo) e volta para rascunho."):
+                if executar(fluxo.descartar_item, a.id, deps):
+                    avisar("success", f"{a.sku}: item fechado no ML; anúncio voltou para rascunho.")
+                st.rerun()
+        elif c2.button("Voltar para rascunho", key=f"voltar_{a.id}"):
+            if executar(fluxo.voltar_para_rascunho, a.id, deps):
+                avisar("success", f"{a.sku} voltou para rascunho.")
             st.rerun()
 
 

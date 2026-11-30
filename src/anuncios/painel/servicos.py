@@ -73,7 +73,8 @@ class MLFalso:
         return self.itens.get(item_id, "paused")
 
     def buscar_item_por_sku(self, sku):
-        return self.skus.get(sku)
+        item = self.skus.get(sku)
+        return item if item and self.itens.get(item) != "closed" else None
 
 
 class LLMDemo(LLMFalso):

@@ -142,7 +142,7 @@ class MLClient:
     def definir_descricao(self, item_id: str, texto: str) -> None:
         self._request("POST", f"/items/{item_id}/description", json={"plain_text": texto})
 
-    def mudar_status_item(self, item_id: str, status: Literal["paused", "active"]) -> None:
+    def mudar_status_item(self, item_id: str, status: Literal["paused", "active", "closed"]) -> None:
         self._request("PUT", f"/items/{item_id}", json={"status": status})
 
     def status_item(self, item_id: str) -> str:
@@ -152,4 +152,7 @@ class MLClient:
         resp = self._request("GET", f"/users/{self._tokens.user_id()}/items/search",
                              params={"seller_sku": sku})
         resultados = self._json(resp).get("results") or []
-        return resultados[0] if resultados else None
+        for item_id in resultados:  # itens fechados (descartados) não contam
+            if self.status_item(item_id) != "closed":
+                return item_id
+        return None

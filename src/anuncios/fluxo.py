@@ -134,6 +134,39 @@ def rejeitar(anuncio_id: int, deps: Dependencias, motivo: str) -> None:
     deps.banco.mudar_status(anuncio_id, Status.rejeitado, motivo, erro=motivo)
 
 
+def reabrir(anuncio_id: int, deps: Dependencias) -> None:
+    """rejeitado -> em_analise (pode ser analisado de novo no Catálogo)."""
+    _anuncio(deps, anuncio_id, {Status.rejeitado}, "reabrir")
+    deps.banco.mudar_status(anuncio_id, Status.em_analise, "reaberto pelo operador", erro=None)
+
+
+def voltar_para_rascunho(anuncio_id: int, deps: Dependencias) -> None:
+    """erro_publicacao sem item no ML -> rascunho, para corrigir e aprovar de novo."""
+    a = _anuncio(deps, anuncio_id, {Status.erro_publicacao}, "voltar para rascunho")
+    if a.ml_item_id:
+        raise TransicaoInvalida(f"Já existe o item {a.ml_item_id} no Mercado Livre; "
+                                "use Descartar item no ML ou Tentar de novo")
+    deps.banco.mudar_status(anuncio_id, Status.rascunho, "voltou para rascunho", erro=None)
+
+
+def descartar_item(anuncio_id: int, deps: Dependencias) -> None:
+    """Fecha o item no ML (definitivo) e volta o anúncio para rascunho sem item."""
+    a = _anuncio(deps, anuncio_id, {Status.erro_publicacao, Status.aguardando_mapeamento},
+                 "descartar o item de")
+    if not a.ml_item_id:
+        raise TransicaoInvalida("Anúncio sem item no Mercado Livre")
+    try:
+        deps.ml.mudar_status_item(a.ml_item_id, "closed")
+        atual = deps.ml.status_item(a.ml_item_id)
+        if atual != "closed":
+            raise RuntimeError(f"item {a.ml_item_id} não foi fechado (status: {atual})")
+    except Exception as e:
+        deps.banco.mudar_status(anuncio_id, a.status, "falha ao descartar item", erro=_erro(e))
+        raise
+    deps.banco.mudar_status(anuncio_id, Status.rascunho, f"item {a.ml_item_id} fechado no ML",
+                            ml_item_id=None, erro=None)
+
+
 def montar_payload(r: Rascunho, imagens_ml: list[dict]) -> dict:
     return {
         "title": r.titulo,

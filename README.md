@@ -166,12 +166,12 @@ Abra o arquivo `config.toml` em qualquer editor de texto. Salve e reinicie o pai
 | `em_analise` | O produto foi escolhido e a IA está montando o rascunho (ou travou e dá para marcar de novo). |
 | `rascunho` | Rascunho pronto, esperando a sua aprovação. Se a publicação foi recusada porque o custo mudou e o lucro ficou abaixo do piso (ou surgiu um alerta no catálogo), o anúncio volta para cá com o motivo. |
 | `aprovado` | Você aprovou. Está pronto para publicar. |
-| `rejeitado` | Você rejeitou. Não será publicado. |
+| `rejeitado` | Você rejeitou. Não será publicado. Para mudar de ideia, use **Reabrir** em "Rejeitados" na aba Aprovação (volta para `em_analise`). |
 | `publicado_pausado` | Criado no Mercado Livre, ainda pausado. |
 | `aguardando_mapeamento` | Esperando você mapear na plataforma e clicar em Mapeado. |
 | `mapeado` | Você marcou como mapeado. Se a ativação falhou (inclusive por lucro abaixo do piso com o custo atual), aparece o motivo e o botão **Ativar**. |
 | `ativo` | Anúncio no ar e mapeado. |
-| `erro_publicacao` | Falha ao publicar. Veja o erro na aba Mapeamento. |
+| `erro_publicacao` | Falha ao publicar. Veja o erro na aba Mapeamento: **Tentar de novo**, **Voltar para rascunho** (se ainda não há item no ML) ou **Descartar item no ML** (se já há item). |
 
 ## Pendência: a plataforma capta anúncios pausados?
 
@@ -191,7 +191,7 @@ Se **não** captar anúncios pausados, o fluxo de publicação precisa ser revis
 python -m anuncios.ml.login
 ```
 
-- **`erro_publicacao`**: leia a mensagem na aba **Mapeamento**, em "Erros de publicação", corrija o que ela indicar (por exemplo, foto ou dado faltando) e clique em **Tentar de novo**.
+- **`erro_publicacao`**: leia a mensagem na aba **Mapeamento**, em "Erros de publicação". Se for falha passageira, clique em **Tentar de novo**. Se o rascunho precisa de correção e ainda não existe item no Mercado Livre, clique em **Voltar para rascunho**, corrija e aprove de novo. Se já existe item (o painel avisa "O item pode estar ativo no ML"), confira no painel do Mercado Livre e, para recomeçar, clique em **Descartar item no ML**: o item é fechado no Mercado Livre (definitivo) e o anúncio volta para rascunho.
 - **Planilha inválida**: confira se é o arquivo baixado do fornecedor, sem alterações nas colunas.
 - **Anúncio sem fotos**: salve o `.zip` na pasta certa, com o nome certo, e ele sai da lista de Fotos pendentes.
 - **Custo de IA**: a aba **Status** mostra o custo estimado em dólares.

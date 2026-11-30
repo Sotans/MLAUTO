@@ -8,7 +8,8 @@ from anuncios.catalogo.modelos import ProdutoCatalogo
 from anuncios.config import Config
 from anuncios.db import Status
 from anuncios.fluxo import (
-    TransicaoInvalida, aprovar, ativar, marcar_mapeado, montar_payload, publicar, rejeitar)
+    TransicaoInvalida, aprovar, ativar, descartar_item, marcar_mapeado, montar_payload, publicar,
+    reabrir, rejeitar, voltar_para_rascunho)
 from anuncios.ml.cliente import MLErro
 
 
@@ -582,3 +583,97 @@ def test_aprovar_mantem_aviso_do_revisor(banco):
 
 def test_problema_antigo_sem_origem_e_regra():
     assert Problema(campo="x", mensagem="m", severidade="aviso").origem == "regra"
+
+
+# ---- saídas de erro_publicacao e rejeitado (I5)
+
+def test_voltar_para_rascunho_sem_item(banco):
+    ml = MLFalso(erro_criar=MLErro(400, "ruim"))
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    assert banco.anuncio(aid).status == Status.erro_publicacao
+    voltar_para_rascunho(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rascunho and a.erro is None and a.rascunho is not None
+
+
+def test_voltar_para_rascunho_com_item_recusa(banco):
+    ml = MLFalso(falha_descricao=1)
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    with pytest.raises(TransicaoInvalida, match="Descartar"):
+        voltar_para_rascunho(aid, deps)
+    assert banco.anuncio(aid).status == Status.erro_publicacao
+
+
+@pytest.mark.parametrize("status", [Status.aprovado, Status.aguardando_mapeamento, Status.ativo])
+def test_voltar_para_rascunho_so_de_erro(banco, status):
+    aid, deps = aprovado(banco, MLFalso())
+    banco.mudar_status(aid, status)
+    with pytest.raises(TransicaoInvalida):
+        voltar_para_rascunho(aid, deps)
+
+
+def test_descartar_item_de_erro_publicacao(banco):
+    ml = MLFalso(falha_descricao=1)
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    descartar_item(aid, deps)
+    a = banco.anuncio(aid)
+    assert ("mudar_status_item", "MLB123", "closed") in ml.chamadas
+    assert a.status == Status.rascunho and a.ml_item_id is None and a.erro is None
+
+
+def test_descartar_item_de_aguardando_mapeamento(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    descartar_item(aid, deps)
+    assert ("mudar_status_item", "MLB123", "closed") in ml.chamadas
+    assert banco.anuncio(aid).status == Status.rascunho
+
+
+def test_descartar_item_falha_no_ml_mantem_estado(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+
+    def falha(*a):
+        raise MLErro(500, "x")
+    ml.mudar_status_item = falha
+    with pytest.raises(MLErro):
+        descartar_item(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.aguardando_mapeamento and a.ml_item_id == "MLB123"
+    assert a.erro.startswith("MLErro")
+
+
+def test_descartar_item_sem_item_recusa(banco):
+    ml = MLFalso(erro_criar=MLErro(400, "ruim"))
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    with pytest.raises(TransicaoInvalida):
+        descartar_item(aid, deps)
+    assert not any(c[0] == "mudar_status_item" for c in ml.chamadas if isinstance(c, tuple))
+
+
+@pytest.mark.parametrize("status", [Status.mapeado, Status.ativo, Status.publicado_pausado])
+def test_descartar_item_estado_invalido(banco, status):
+    ml = MLFalso()
+    aid, deps = aprovado(banco, ml)
+    banco.mudar_status(aid, status, ml_item_id="MLB123")
+    with pytest.raises(TransicaoInvalida):
+        descartar_item(aid, deps)
+    assert ("mudar_status_item", "MLB123", "closed") not in ml.chamadas
+
+
+def test_reabrir_rejeitado(banco):
+    aid, deps = montar(banco, MLFalso())
+    rejeitar(aid, deps, "foto ruim")
+    reabrir(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.em_analise and a.erro is None
+
+
+def test_reabrir_so_de_rejeitado(banco):
+    aid, deps = montar(banco, MLFalso())
+    with pytest.raises(TransicaoInvalida):
+        reabrir(aid, deps)

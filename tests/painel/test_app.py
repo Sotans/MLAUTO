@@ -152,3 +152,56 @@ def test_aprovar_liberando_bloqueio_do_revisor(deps):
     at.run()
     assert not at.exception
     assert deps.banco.anuncio(aid).status == Status.aprovado
+
+
+def erro_publicacao(deps, sku="S1", item=None):
+    deps.banco.upsert_produto(produto(sku))
+    aid = deps.banco.criar_anuncio(sku)
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=rascunho(sku).model_dump_json())
+    deps.banco.mudar_status(aid, Status.erro_publicacao, erro="MLErro: falhou",
+                            **({"ml_item_id": item} if item else {}))
+    return aid
+
+
+def test_erro_publicacao_sem_item_volta_para_rascunho(deps):
+    aid = erro_publicacao(deps)
+    at = abrir(deps)
+    assert not any(b.label == "Descartar item no ML" for b in at.button)
+    next(b for b in at.button if b.label == "Voltar para rascunho").click()
+    at.run()
+    assert not at.exception
+    assert deps.banco.anuncio(aid).status == Status.rascunho
+
+
+def test_erro_publicacao_com_item_descarta_e_avisa(deps):
+    aid = erro_publicacao(deps, item="MLB-DEMO-0009")
+    deps.ml.itens["MLB-DEMO-0009"] = "paused"
+    at = abrir(deps)
+    assert any("O item pode estar ativo no ML" in w.value for w in at.warning)
+    assert not any(b.label == "Voltar para rascunho" for b in at.button)
+    next(b for b in at.button if b.label == "Descartar item no ML").click()
+    at.run()
+    assert not at.exception
+    a = deps.banco.anuncio(aid)
+    assert a.status == Status.rascunho and a.ml_item_id is None
+    assert deps.ml.itens["MLB-DEMO-0009"] == "closed"
+
+
+def test_reabrir_rejeitado_no_painel(deps):
+    deps.banco.upsert_produto(produto())
+    aid = deps.banco.criar_anuncio("S1")
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=rascunho().model_dump_json())
+    deps.banco.mudar_status(aid, Status.rejeitado, erro="foto ruim")
+    at = abrir(deps)
+    next(b for b in at.button if b.label == "Reabrir").click()
+    at.run()
+    assert not at.exception
+    assert deps.banco.anuncio(aid).status == Status.em_analise
+
+
+def test_mlfalso_demo_ignora_item_fechado():
+    ml = MLFalso()
+    item = ml.criar_item({"attributes": [{"id": "SELLER_SKU", "value_name": "S1"}]})["id"]
+    assert ml.buscar_item_por_sku("S1") == item
+    ml.mudar_status_item(item, "closed")
+    assert ml.buscar_item_por_sku("S1") is None
