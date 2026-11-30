@@ -60,3 +60,28 @@ def planilha_ean_dup(construir_planilha):
         linha(SKU="B1", EAN="7891111111116"),
         linha(SKU="C1", EAN="7892222222223"),
     ])
+
+
+@pytest.fixture
+def banco(tmp_path):
+    from anuncios.db import Banco
+    b = Banco(tmp_path / "anuncios.db")
+    yield b
+    b.fechar()
+
+
+@pytest.fixture
+def planilha_v2(construir_planilha):
+    """Como `planilha`, mas sem LEVE e com FRIG a 99.90."""
+    linhas = [l for l in linhas_fixture() if l["SKU"] != "LEVE"]
+    for l in linhas:
+        if l["SKU"] == "FRIG":
+            l["Preço"] = "99.90"
+    return construir_planilha(linhas, nome="planilha_v2.xlsx")
+
+
+@pytest.fixture
+def planilha_sem_coluna(construir_planilha):
+    colunas = [c for c in COLUNAS_ESPERADAS if c != "EAN"]
+    linhas = [{k: v for k, v in l.items() if k != "EAN"} for l in linhas_fixture()]
+    return construir_planilha(linhas, nome="sem_coluna.xlsx", colunas=colunas)
