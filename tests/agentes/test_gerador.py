@@ -1,0 +1,167 @@
+from decimal import Decimal
+
+import pytest
+from PIL import Image
+
+from anuncios.agentes.esquemas import (
+    AtributoValor, Copy, EscolhaCategoria, FichaTecnica, Problema, Revisao, SelecaoImagens)
+from anuncios.agentes.gerador import Dependencias, gerar_rascunho
+from anuncios.agentes.llm import LLMFalso
+from anuncios.catalogo.modelos import ProdutoCatalogo
+from anuncios.config import Config
+from anuncios.ml.cliente import MLErro
+from anuncios.db import Status
+
+
+def produto(**kw):
+    base = dict(sku="S1", sku_base="S1", nome="Tenda de Camping", marca="Acme",
+                categoria_fornecedor="c", fornecedor="f", uf="SP", disponivel=True,
+                custo=Decimal("50"), ean="7891234567895", ncm=None, peso_kg=1.25,
+                largura_cm=10.0, altura_cm=20.0, comprimento_cm=30.0,
+                imagem_url="https://x.com/i.jpg", alertas=[])
+    base.update(kw)
+    return ProdutoCatalogo(**base)
+
+
+class MLFalso:
+    def __init__(self, erro=None):
+        self.erro = erro
+        self.frete_args = []
+
+    def prever_categoria(self, texto):
+        if self.erro:
+            raise self.erro
+        return [{"category_id": "MLB1", "category_name": "Tendas"},
+                {"category_id": "MLB2", "category_name": "Outras"}]
+
+    def atributos_categoria(self, cat):
+        return [{"id": "BRAND", "name": "Marca", "tags": {"required": True},
+                 "values": [{"id": "1", "name": "Acme"}], "hint": "x"}]
+
+    def atributos_obrigatorios(self, cat):
+        return ["BRAND"]
+
+    def buscar_concorrentes(self, texto, limite=20):
+        return [{"title": "Tenda", "price": 99, "sold_quantity": 5,
+                 "shipping": {"free_shipping": True}, "id": "MLB9"}]
+
+    def tendencias(self, cat):
+        return ["tenda"]
+
+    def comissao(self, preco, cat, lt):
+        return preco * Decimal("0.14")
+
+    def custo_frete(self, preco, peso_g, dims, lt):
+        self.frete_args.append((peso_g, dims))
+        return Decimal("20")
+
+
+def respostas(**over):
+    r = {
+        "categoria": EscolhaCategoria(category_id="MLB1", justificativa="ok"),
+        "copy": Copy(titulo="Tenda de Camping Acme 4 Pessoas",
+                     descricao="Tenda de camping para quatro pessoas."),
+        "ficha": FichaTecnica(atributos=[AtributoValor(id="BRAND", value_name="Errada"),
+                                         AtributoValor(id="SELLER_SKU", value_name="ERRADO")]),
+        "imagens": SelecaoImagens(ordem=["b.jpg", "inexistente.jpg", "a.jpg"],
+                                  principal_conforme=True, observacoes=""),
+        "revisor": Revisao(problemas=[]),
+    }
+    r.update(over)
+    return r
+
+
+def montar(tmp_path, banco, prod=None, ml=None, resp=None, fotos=("a.jpg", "b.jpg")):
+    prod = prod or produto()
+    banco.upsert_produto(prod)
+    aid = banco.criar_anuncio(prod.sku)
+    cfg = Config()
+    cfg.caminhos.imagens = tmp_path / "imgs"
+    pasta = cfg.caminhos.imagens / prod.sku
+    if fotos:
+        pasta.mkdir(parents=True)
+        for f in fotos:
+            Image.new("RGB", (600, 600), "white").save(pasta / f)
+    llm = LLMFalso(resp or respostas())
+    return aid, Dependencias(banco=banco, ml=ml or MLFalso(), llm=llm, cfg=cfg)
+
+
+def test_rascunho_completo_salvo_como_rascunho(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    r = gerar_rascunho(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rascunho
+    assert a.rascunho["titulo"] == r.titulo == "Tenda de Camping Acme 4 Pessoas"
+    assert r.category_id == "MLB1" and r.listing_type_id == "gold_special"
+    assert [p.rsplit("/", 1)[-1] for p in r.imagens] == ["b.jpg", "a.jpg"]
+    assert r.preco["abaixo_do_piso"] is False
+    assert deps.ml.frete_args == [] or deps.ml.frete_args[0] == (1250, (20, 10, 30))
+    assert not a.erro
+    assert r.problemas == []
+    assert [c["papel"] for c in deps.llm.chamadas] == ["categoria", "copy", "ficha", "imagens", "revisor"]
+
+
+def test_seller_sku_e_gtin_sempre_do_catalogo(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    r = gerar_rascunho(aid, deps)
+    d = {a.id: a.value_name for a in r.atributos}
+    assert d["SELLER_SKU"] == "S1" and d["GTIN"] == "7891234567895" and d["BRAND"] == "Acme"
+    assert sum(1 for a in r.atributos if a.id == "SELLER_SKU") == 1
+
+
+def test_categoria_fora_das_candidatas_usa_primeira(tmp_path, banco):
+    resp = respostas(categoria=EscolhaCategoria(category_id="MLB999", justificativa="x"))
+    aid, deps = montar(tmp_path, banco, resp=resp)
+    r = gerar_rascunho(aid, deps)
+    assert r.category_id == "MLB1"
+    assert any(p.severidade == "aviso" and p.campo == "categoria" for p in r.problemas)
+
+
+def test_sem_zip_usa_imagem_principal_com_aviso(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco, fotos=())
+    r = gerar_rascunho(aid, deps)
+    assert r.imagens == ["https://x.com/i.jpg"]
+    assert any(p.severidade == "aviso" and "sem .zip de fotos" in p.mensagem for p in r.problemas)
+
+
+def test_sem_medidas_bloqueia(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco, prod=produto(peso_kg=None))
+    r = gerar_rascunho(aid, deps)
+    assert any(p.severidade == "bloqueia" and p.mensagem == "sem peso/medidas para calcular frete"
+               for p in r.problemas)
+    assert deps.ml.frete_args == []
+    assert r.preco["frete"] == "0.00" or Decimal(r.preco["frete"]) == 0
+
+
+def test_erro_no_ml_mantem_em_analise_com_erro(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco, ml=MLFalso(erro=MLErro(500, "falhou")))
+    with pytest.raises(MLErro):
+        gerar_rascunho(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.em_analise and "MLErro" in a.erro
+
+
+def test_custo_invalido_nao_quebra(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco, prod=produto(custo=Decimal("0"), alertas=["custo_invalido"]))
+    r = gerar_rascunho(aid, deps)
+    assert r.preco["abaixo_do_piso"] is True
+    assert banco.anuncio(aid).status == Status.rascunho
+
+
+def test_foto_principal_nao_conforme_e_problemas_do_revisor(tmp_path, banco):
+    resp = respostas(
+        imagens=SelecaoImagens(ordem=[], principal_conforme=False, observacoes=""),
+        revisor=Revisao(problemas=[Problema(campo="x", mensagem="y", severidade="aviso"),
+                                   Problema(campo="x", mensagem="y", severidade="aviso")]))
+    aid, deps = montar(tmp_path, banco, resp=resp)
+    r = gerar_rascunho(aid, deps)
+    assert [p.mensagem for p in r.problemas].count("y") == 1
+    assert any("fundo branco" in p.mensagem for p in r.problemas)
+    assert len(r.imagens) == 2
+
+
+def test_status_invalido_nao_gera(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    banco.mudar_status(aid, Status.aprovado)
+    with pytest.raises(ValueError):
+        gerar_rascunho(aid, deps)
