@@ -122,6 +122,11 @@ class Banco:
             "UPDATE produtos SET removido_em=?, atualizado_em=? WHERE sku=?", (agora(), agora(), sku))
         self._commit()
 
+    def produto_removido(self, sku: str) -> bool:
+        """True se o produto saiu da planilha (ou nunca existiu)."""
+        r = self._con.execute("SELECT removido_em FROM produtos WHERE sku=?", (sku,)).fetchone()
+        return r is None or r["removido_em"] is not None
+
     def skus_ativos(self) -> set[str]:
         return {r["sku"] for r in self._con.execute("SELECT sku FROM produtos WHERE removido_em IS NULL")}
 

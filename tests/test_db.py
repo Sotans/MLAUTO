@@ -91,3 +91,14 @@ def test_persiste_entre_conexoes(tmp_path, planilha):
         assert b2.produto(p.sku) == p
     finally:
         b2.fechar()
+
+
+def test_produto_removido(banco, planilha):
+    p = ler_planilha(planilha)[0]
+    assert banco.produto_removido(p.sku) is True  # inexistente conta como removido
+    banco.upsert_produto(p)
+    assert banco.produto_removido(p.sku) is False
+    banco.marcar_removido(p.sku)
+    assert banco.produto_removido(p.sku) is True
+    banco.upsert_produto(p)
+    assert banco.produto_removido(p.sku) is False

@@ -1,0 +1,343 @@
+from decimal import Decimal
+
+import pytest
+
+from anuncios.agentes.esquemas import AtributoValor, Problema, Rascunho
+from anuncios.agentes.gerador import Dependencias
+from anuncios.catalogo.modelos import ProdutoCatalogo
+from anuncios.config import Config
+from anuncios.db import Status
+from anuncios.fluxo import (
+    TransicaoInvalida, aprovar, ativar, marcar_mapeado, montar_payload, publicar, rejeitar)
+from anuncios.ml.cliente import MLErro
+
+
+def produto(**kw):
+    base = dict(sku="S1", sku_base="S1", nome="Tenda de Camping", marca="Acme",
+                categoria_fornecedor="c", fornecedor="f", uf="SP", disponivel=True,
+                custo=Decimal("50"), ean="7891234567895", ncm=None, peso_kg=1.25,
+                largura_cm=10.0, altura_cm=20.0, comprimento_cm=30.0,
+                imagem_url="https://x.com/i.jpg", alertas=[])
+    base.update(kw)
+    return ProdutoCatalogo(**base)
+
+
+def rascunho(**kw):
+    base = dict(sku="S1", category_id="MLB1", titulo="Tenda de Camping 4 Pessoas",
+                descricao="Tenda resistente.", atributos=[AtributoValor(id="BRAND", value_name="Acme")],
+                preco={"preco": "199.9", "custo": "50", "abaixo_do_piso": False},
+                imagens=["/tmp/foto1.jpg", "https://x.com/i2.jpg"], listing_type_id="gold_special",
+                problemas=[], custo_llm_usd=0.0)
+    base.update(kw)
+    return Rascunho(**base)
+
+
+class MLFalso:
+    def __init__(self, status_criado="paused", falha_descricao=0, erro_criar=None,
+                 achado_por_sku=None, status_atual="paused"):
+        self.chamadas = []
+        self.status_criado = status_criado
+        self.falha_descricao = falha_descricao
+        self.erro_criar = erro_criar
+        self.achado_por_sku = achado_por_sku
+        self.status_atual = status_atual
+        self.payloads = []
+
+    def atributos_obrigatorios(self, cat):
+        self.chamadas.append("obrigatorios")
+        return ["BRAND"]
+
+    def subir_imagem(self, caminho):
+        self.chamadas.append(("subir_imagem", str(caminho)))
+        return "PIC1"
+
+    def criar_item(self, payload):
+        self.chamadas.append("criar_item")
+        self.payloads.append(payload)
+        if self.erro_criar:
+            raise self.erro_criar
+        return {"id": "MLB123", "status": self.status_criado}
+
+    def definir_descricao(self, item_id, texto):
+        self.chamadas.append(("descricao", item_id))
+        if self.falha_descricao:
+            self.falha_descricao -= 1
+            raise MLErro(500, "falhou")
+
+    def mudar_status_item(self, item_id, status):
+        self.chamadas.append(("mudar_status_item", item_id, status))
+        self.status_atual = status
+
+    def status_item(self, item_id):
+        self.chamadas.append("status_item")
+        return self.status_atual
+
+    def buscar_item_por_sku(self, sku):
+        self.chamadas.append(("buscar_sku", sku))
+        return self.achado_por_sku
+
+
+def montar(banco, ml, status=Status.rascunho, prod=None, r=None):
+    banco.upsert_produto(prod or produto())
+    aid = banco.criar_anuncio("S1")
+    if r is not None or status != Status.em_analise:
+        banco.mudar_status(aid, Status.rascunho, rascunho_json=(r or rascunho()).model_dump_json())
+    deps = Dependencias(banco, ml, None, Config())
+    return aid, deps
+
+
+def aprovado(banco, ml, **kw):
+    aid, deps = montar(banco, ml, **kw)
+    banco.mudar_status(aid, Status.aprovado)
+    return aid, deps
+
+
+# ---- aprovar / rejeitar
+
+def test_aprovar_com_bloqueio_recusa(banco):
+    aid, deps = montar(banco, MLFalso(), r=rascunho(titulo=""))
+    with pytest.raises(TransicaoInvalida, match="Título vazio"):
+        aprovar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rascunho
+    assert any(p["severidade"] == "bloqueia" for p in a.rascunho["problemas"])
+
+
+def test_aprovar_ok_revalida_e_guarda_problemas(banco):
+    ml = MLFalso()
+    aid, deps = montar(banco, ml, r=rascunho(problemas=[Problema(campo="x", mensagem="velho", severidade="bloqueia")]))
+    aprovar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.aprovado
+    assert all(p["mensagem"] != "velho" for p in a.rascunho["problemas"])
+    assert "obrigatorios" in ml.chamadas
+
+
+def test_aprovar_com_edicao_substitui_rascunho(banco):
+    aid, deps = montar(banco, MLFalso(), r=rascunho(titulo=""))
+    aprovar(aid, deps, rascunho_editado=rascunho(titulo="Titulo Corrigido"))
+    a = banco.anuncio(aid)
+    assert a.status == Status.aprovado
+    assert a.rascunho["titulo"] == "Titulo Corrigido"
+
+
+def test_aprovar_so_de_rascunho(banco):
+    aid, deps = aprovado(banco, MLFalso())
+    with pytest.raises(TransicaoInvalida):
+        aprovar(aid, deps)
+
+
+def test_rejeitar(banco):
+    aid, deps = montar(banco, MLFalso())
+    rejeitar(aid, deps, "foto ruim")
+    a = banco.anuncio(aid)
+    assert a.status == Status.rejeitado
+    assert "foto ruim" in a.erro
+
+
+def test_rejeitar_so_de_rascunho(banco):
+    aid, deps = aprovado(banco, MLFalso())
+    with pytest.raises(TransicaoInvalida):
+        rejeitar(aid, deps, "x")
+
+
+# ---- payload
+
+def test_montar_payload():
+    p = montar_payload(rascunho(), [{"id": "PIC1"}, {"source": "https://x.com/i2.jpg"}])
+    assert p == {
+        "title": "Tenda de Camping 4 Pessoas", "category_id": "MLB1", "price": 199.9,
+        "currency_id": "BRL", "available_quantity": 1, "buying_mode": "buy_it_now",
+        "condition": "new", "listing_type_id": "gold_special", "status": "paused",
+        "pictures": [{"id": "PIC1"}, {"source": "https://x.com/i2.jpg"}],
+        "attributes": [{"id": "BRAND", "value_name": "Acme"}],
+    }
+    assert isinstance(p["price"], float)
+
+
+# ---- publicar
+
+def test_publicar_cria_pausado_e_aguarda_mapeamento(banco):
+    ml = MLFalso()
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.aguardando_mapeamento
+    assert a.ml_item_id == "MLB123"
+    assert ml.payloads[0]["status"] == "paused"
+    assert ml.payloads[0]["pictures"] == [{"id": "PIC1"}, {"source": "https://x.com/i2.jpg"}]
+    assert ("descricao", "MLB123") in ml.chamadas
+
+
+def test_publicar_pausa_se_ml_criar_ativo(banco):
+    ml = MLFalso(status_criado="active")
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    assert ("mudar_status_item", "MLB123", "paused") in ml.chamadas
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+
+
+def test_falha_na_descricao_guarda_item_e_nao_duplica(banco):
+    ml = MLFalso(falha_descricao=1)
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.erro_publicacao
+    assert a.ml_item_id == "MLB123"
+    assert a.erro.startswith("MLErro: ")
+    publicar(aid, deps)
+    assert ml.chamadas.count("criar_item") == 1
+    assert ("buscar_sku", "S1") not in ml.chamadas
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+
+
+def test_publicar_exige_aprovado(banco):
+    ml = MLFalso()
+    aid, deps = montar(banco, ml)
+    with pytest.raises(TransicaoInvalida):
+        publicar(aid, deps)
+    assert "criar_item" not in ml.chamadas
+
+
+def test_publicar_recusa_produto_indisponivel(banco):
+    ml = MLFalso()
+    aid, deps = aprovado(banco, ml)
+    banco.upsert_produto(produto(disponivel=False))
+    with pytest.raises(TransicaoInvalida):
+        publicar(aid, deps)
+    banco.upsert_produto(produto())
+    banco.marcar_removido("S1")
+    with pytest.raises(TransicaoInvalida):
+        publicar(aid, deps)
+    assert "criar_item" not in ml.chamadas
+
+
+def test_publicar_recusa_rascunho_com_bloqueio_ou_abaixo_do_piso(banco):
+    for r in (rascunho(problemas=[Problema(campo="x", mensagem="m", severidade="bloqueia")]),
+              rascunho(preco={"preco": "10", "abaixo_do_piso": True})):
+        banco_ = banco
+        ml = MLFalso()
+        aid, deps = aprovado(banco_, ml, r=r) if banco_.anuncios() == [] else (None, None)
+        if aid is None:
+            banco_.upsert_produto(produto(sku="S2", sku_base="S2"))
+            aid = banco_.criar_anuncio("S2")
+            banco_.mudar_status(aid, Status.rascunho, rascunho_json=r.model_dump_json())
+            banco_.mudar_status(aid, Status.aprovado)
+            deps = Dependencias(banco_, ml, None, Config())
+        with pytest.raises(TransicaoInvalida):
+            publicar(aid, deps)
+        assert "criar_item" not in ml.chamadas
+
+
+def test_erro_apos_criar_item_sem_resposta_adota_item_existente(banco):
+    ml = MLFalso(erro_criar=MLErro(503, "timeout"), achado_por_sku="MLB777")
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.erro_publicacao
+    assert a.ml_item_id == "MLB777"
+    assert a.erro.startswith("MLErro: ")
+    ml.erro_criar = None
+    publicar(aid, deps)  # continua do item achado, sem criar outro
+    assert ml.chamadas.count("criar_item") == 1
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+
+
+def test_erro_ao_criar_sem_item_achado_fica_sem_id(banco):
+    ml = MLFalso(erro_criar=MLErro(400, "ruim"))
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.erro_publicacao and a.ml_item_id is None
+    assert ("buscar_sku", "S1") in ml.chamadas
+
+
+def test_retry_sem_id_adota_item_por_sku_e_pula_criar(banco):
+    ml = MLFalso(achado_por_sku="MLB555")
+    aid, deps = aprovado(banco, ml)
+    banco.mudar_status(aid, Status.erro_publicacao, erro="MLErro: x")
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert "criar_item" not in ml.chamadas
+    assert a.ml_item_id == "MLB555"
+    assert a.status == Status.aguardando_mapeamento
+    eventos = [e for e in banco._con.execute("SELECT para_status FROM eventos WHERE anuncio_id=?", (aid,))]
+    assert "publicado_pausado" in [e["para_status"] for e in eventos]
+
+
+def test_item_nao_pausado_apos_descricao_vira_erro(banco):
+    ml = MLFalso(status_atual="active")
+    ml.mudar_status_item = lambda *a: None  # pausa não surte efeito
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.erro_publicacao
+    assert a.ml_item_id == "MLB123"
+
+
+# ---- mapeamento / ativação
+
+def aguardando(banco, ml, **kw):
+    aid, deps = aprovado(banco, ml, **kw)
+    publicar(aid, deps)
+    ml.chamadas.clear()
+    return aid, deps
+
+
+def test_marcar_mapeado_ativa(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    marcar_mapeado(aid, deps)
+    assert ("mudar_status_item", "MLB123", "active") in ml.chamadas
+    assert banco.anuncio(aid).status == Status.ativo
+
+
+def test_marcar_mapeado_produto_indisponivel_nao_ativa(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    banco.upsert_produto(produto(disponivel=False))
+    marcar_mapeado(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.mapeado
+    assert a.erro == "Produto indisponível no fornecedor — anúncio não ativado"
+    assert not any(c[0] == "mudar_status_item" for c in ml.chamadas if isinstance(c, tuple))
+
+
+def test_marcar_mapeado_so_de_aguardando(banco):
+    aid, deps = aprovado(banco, MLFalso())
+    with pytest.raises(TransicaoInvalida):
+        marcar_mapeado(aid, deps)
+
+
+def test_marcar_mapeado_falha_ao_ativar_fica_mapeado(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+
+    def falha(*a):
+        raise MLErro(500, "x")
+    ml.mudar_status_item = falha
+    marcar_mapeado(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.mapeado and a.erro.startswith("MLErro: ")
+
+
+def test_ativar_so_de_mapeado(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    with pytest.raises(TransicaoInvalida):
+        ativar(aid, deps)
+    assert not any(c[0] == "mudar_status_item" for c in ml.chamadas if isinstance(c, tuple))
+
+
+def test_ativar_depois_de_resolver_indisponibilidade(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    banco.upsert_produto(produto(disponivel=False))
+    marcar_mapeado(aid, deps)
+    with pytest.raises(TransicaoInvalida):
+        ativar(aid, deps)
+    assert banco.anuncio(aid).status == Status.mapeado
+    banco.upsert_produto(produto())
+    ativar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.ativo and a.erro is None
