@@ -1,0 +1,22 @@
+tamanho_lote = 15
+termos_proibidos_titulo = ["frete grátis", "frete gratis", "promoção", "promocao", "oferta", "desconto", "barato", "melhor preço"]
+termos_licenciados = ["minecraft", "disney", "marvel", "barbie", "pokemon", "hot wheels", "peppa", "patrulha canina", "frozen"]
+
+[preco]
+margem_alvo_pct = 0.30
+margem_minima_rs = 10.00
+imposto_pct = 0.06
+listing_type_id = "gold_special"
+
+[modelos]
+categoria = "claude-opus-5-5"
+copy = "claude-opus-5-5"
+ficha = "claude-opus-5-5"
+imagens = "claude-opus-5-5"
+revisor = "claude-opus-5-5"
+
+[caminhos]
+banco = "data/anuncios.db"
+tokens_ml = "data/ml_tokens.json"
+entrada = "entrada"
+imagens = "entrada/imagens"
