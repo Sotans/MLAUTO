@@ -139,7 +139,8 @@ def test_subir_imagem(ml, tmp_path):
 def test_criar_item(ml):
     rota = respx.post(f"{BASE}/items").respond(201, json={"id": "MLB7", "status": "active"})
     assert ml.criar_item({"title": "x"}) == {"id": "MLB7", "status": "active"}
-    assert rota.calls[0].request.content == b'{"title":"x"}' or b'"title"' in rota.calls[0].request.content
+    import json
+    assert json.loads(rota.calls[0].request.content) == {"title": "x"}
 
 
 @respx.mock
@@ -217,3 +218,50 @@ def test_outro_4xx_levanta_mlerro_truncado(ml):
     with pytest.raises(MLErro) as e:
         ml.status_item("MLB7")
     assert e.value.status == 400 and len(e.value.corpo) == 500
+
+
+@respx.mock
+def test_criar_item_5xx_nao_repete(ml, esperas):
+    rota = respx.post(f"{BASE}/items").respond(500, text="erro")
+    with pytest.raises(MLErro) as e:
+        ml.criar_item({"title": "x"})
+    assert e.value.status == 500
+    assert rota.call_count == 1 and esperas == []
+
+
+@respx.mock
+def test_criar_item_erro_de_rede_nao_repete(ml, esperas):
+    rota = respx.post(f"{BASE}/items").mock(side_effect=httpx.ReadTimeout("perdeu"))
+    with pytest.raises(MLErro) as e:
+        ml.criar_item({"title": "x"})
+    assert e.value.status == 0
+    assert rota.call_count == 1 and esperas == []
+
+
+@respx.mock
+def test_criar_item_429_ainda_repete(ml, esperas):
+    rota = respx.post(f"{BASE}/items").mock(side_effect=[
+        httpx.Response(429), httpx.Response(201, json={"id": "MLB7", "status": "active"})])
+    assert ml.criar_item({"title": "x"})["id"] == "MLB7"
+    assert rota.call_count == 2 and esperas == [1]
+
+
+@respx.mock
+def test_buscar_item_por_sku_encontrado(ml):
+    rota = respx.get(f"{BASE}/users/42/items/search").respond(json={"results": ["MLB1", "MLB2"]})
+    assert ml.buscar_item_por_sku("SKU-1") == "MLB1"
+    assert rota.calls[0].request.url.params["seller_sku"] == "SKU-1"
+
+
+@respx.mock
+def test_buscar_item_por_sku_vazio(ml):
+    respx.get(f"{BASE}/users/42/items/search").respond(json={"results": []})
+    assert ml.buscar_item_por_sku("SKU-1") is None
+
+
+@respx.mock
+def test_corpo_200_nao_json_vira_mlerro(ml):
+    respx.get(f"{BASE}/items/MLB7").respond(200, text="<html>oops</html>")
+    with pytest.raises(MLErro) as e:
+        ml.status_item("MLB7")
+    assert e.value.status == 200 and "oops" in e.value.corpo
