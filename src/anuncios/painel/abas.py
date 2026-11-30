@@ -51,7 +51,8 @@ def _mostrar_relatorio(rel) -> None:
                f"{len(rel.disponibilidade_alterada)} com disponibilidade alterada, "
                f"{rel.total_alertas} alertas.")
     if rel.ativos_afetados:
-        st.error("Anúncios ativos afetados pela importação (revise preço/estoque): "
+        st.error("Anúncios no Mercado Livre (ativos ou pausados) afetados pela importação "
+                 "(revise preço/estoque): "
                  + ", ".join(rel.ativos_afetados))
     if rel.custo_alterado:
         st.dataframe([{"SKU": s, "custo anterior": str(a), "custo novo": str(n)}
@@ -170,6 +171,8 @@ def _cartao(deps: Dependencias, a) -> None:
     r = Rascunho.model_validate(a.rascunho)
     produto = deps.banco.produto(a.sku)
     with st.expander(f"{a.sku} - {r.titulo}", expanded=True):
+        if a.erro:
+            st.error(a.erro)
         _fotos(r.imagens)
         titulo = st.text_input("Título", r.titulo, key=f"titulo_{a.id}")
         descricao = st.text_area("Descrição", r.descricao, key=f"descricao_{a.id}", height=140)

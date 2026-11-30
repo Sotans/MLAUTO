@@ -105,3 +105,9 @@ def test_custo_invalido_bloqueia():
     ps = run(p=produto(alertas=["custo_invalido"]))
     assert any(p.campo == "preco" and p.severidade == "bloqueia"
                and p.mensagem == "Custo do fornecedor inválido na planilha" for p in ps)
+
+
+def test_sku_duplicado_bloqueia():
+    ps = run(p=produto(alertas=["sku_duplicado"]))
+    assert any(p.campo == "sku" and p.severidade == "bloqueia"
+               and p.mensagem == "SKU repetido na planilha do fornecedor" for p in ps)

@@ -6,7 +6,7 @@ from anuncios.agentes.esquemas import Problema, Rascunho, preco_para_dict
 from anuncios.agentes.gerador import Dependencias, com_atributos_fixos, frete_fn_para
 from anuncios.db import Anuncio, Status
 from anuncios.preco import avaliar_preco
-from anuncios.regras import validar
+from anuncios.regras import problemas_do_produto, validar
 
 MSG_INDISPONIVEL = "Produto indisponível no fornecedor — anúncio não ativado"
 
@@ -42,6 +42,47 @@ def _checar_produto(deps: Dependencias, sku: str) -> None:
         raise TransicaoInvalida("Produto indisponível ou removido do catálogo do fornecedor")
 
 
+def _preco_atual(r: Rascunho) -> Decimal:
+    try:
+        return Decimal(str(r.preco["preco"]))
+    except Exception:
+        return Decimal("0")
+
+
+def _reavaliar_preco(r: Rascunho, produto, deps: Dependencias) -> tuple[dict, list[Problema]]:
+    """Decompõe o preço do rascunho com o custo atual do catálogo, comissão e frete do ML."""
+    cat, lt = r.category_id, r.listing_type_id
+    frete_fn = frete_fn_para(produto, deps.ml, lt)
+    extra: list[Problema] = []
+    if frete_fn is None:
+        extra.append(Problema(campo="frete", mensagem="sem peso/medidas para calcular frete",
+                              severidade="bloqueia"))
+        frete_fn = lambda p: Decimal("0")  # noqa: E731
+    preco_atual = _preco_atual(r)
+    novo_preco = preco_para_dict(avaliar_preco(
+        preco_atual, produto.custo, deps.cfg.preco,
+        lambda p: deps.ml.comissao(p, cat, lt), frete_fn))
+    if novo_preco["preco"] == "0":
+        novo_preco["preco"] = str(preco_atual)  # mantém o valor informado para o editor ver
+    return novo_preco, extra
+
+
+def verificar_margem(a: Anuncio, deps: Dependencias) -> list[str]:
+    """Bloqueios do preço e do catálogo atuais: piso de margem com o custo de hoje e alertas
+    determinísticos do produto. Lista vazia = pode seguir."""
+    r = _rascunho(a)
+    produto = deps.banco.produto(a.sku)
+    if produto is None:
+        return [f"Produto {a.sku} não está no catálogo"]
+    preco, extra = _reavaliar_preco(r, produto, deps)
+    msgs = [p.mensagem for p in extra]
+    if preco["abaixo_do_piso"]:
+        msgs.append(f"Preço R$ {_preco_atual(r):.2f} abaixo do piso de margem com o custo atual "
+                    f"(R$ {produto.custo:.2f}; lucro R$ {Decimal(preco['lucro']):.2f})")
+    msgs += [p.mensagem for p in problemas_do_produto(produto, deps.banco.eans_duplicados())]
+    return msgs
+
+
 def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | None = None) -> None:
     a = _anuncio(deps, anuncio_id, {Status.rascunho}, "aprovar")
     r = rascunho_editado if rascunho_editado is not None else _rascunho(a)
@@ -50,25 +91,10 @@ def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | No
     produto = deps.banco.produto(a.sku)
     if produto is None:
         raise TransicaoInvalida(f"Produto {a.sku} não está no catálogo")
-    cat, lt = r.category_id, r.listing_type_id
-    frete_fn = frete_fn_para(produto, deps.ml, lt)
-    extra: list[Problema] = []
-    if frete_fn is None:
-        extra.append(Problema(campo="frete", mensagem="sem peso/medidas para calcular frete",
-                              severidade="bloqueia"))
-        frete_fn = lambda p: Decimal("0")  # noqa: E731
-    try:
-        preco_atual = Decimal(str(r.preco["preco"]))
-    except Exception:
-        preco_atual = Decimal("0")
-    novo_preco = preco_para_dict(avaliar_preco(
-        preco_atual, produto.custo, deps.cfg.preco,
-        lambda p: deps.ml.comissao(p, cat, lt), frete_fn))
-    if novo_preco["preco"] == "0":
-        novo_preco["preco"] = str(preco_atual)  # mantém o valor informado para o editor ver
+    novo_preco, extra = _reavaliar_preco(r, produto, deps)
     r = r.model_copy(update={"preco": novo_preco,
                              "atributos": com_atributos_fixos(r.atributos, produto)})
-    obrigatorios = deps.ml.atributos_obrigatorios(cat)
+    obrigatorios = deps.ml.atributos_obrigatorios(r.category_id)
     r = r.model_copy(update={"problemas": extra + validar(
         r, produto, obrigatorios, deps.banco.eans_duplicados(), deps.cfg)})
     bloqueios = _bloqueios(r)
@@ -76,7 +102,7 @@ def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | No
         deps.banco.mudar_status(anuncio_id, Status.rascunho, "aprovação recusada: " + "; ".join(bloqueios),
                                 rascunho_json=r.model_dump_json())
         raise TransicaoInvalida("Problemas bloqueantes: " + "; ".join(bloqueios))
-    deps.banco.mudar_status(anuncio_id, Status.aprovado, rascunho_json=r.model_dump_json())
+    deps.banco.mudar_status(anuncio_id, Status.aprovado, rascunho_json=r.model_dump_json(), erro=None)
 
 
 def rejeitar(anuncio_id: int, deps: Dependencias, motivo: str) -> None:
@@ -126,6 +152,20 @@ def _garantir_pausado(deps: Dependencias, item_id: str) -> None:
         raise RuntimeError(f"item {item_id} não está pausado (status: {atual})")
 
 
+def _recusar_por_margem(deps: Dependencias, a: Anuncio, item_id: str | None, msgs: list[str]) -> None:
+    texto = "Margem/catálogo mudou desde a aprovação: " + "; ".join(msgs)
+    if not item_id:
+        deps.banco.mudar_status(a.id, Status.rascunho, "publicação recusada", erro=texto)
+        raise TransicaoInvalida(texto + ". Anúncio voltou para rascunho; revise e aprove de novo.")
+    try:  # o item já existe no ML: mantém pausado
+        _garantir_pausado(deps, item_id)
+    except Exception as e:
+        texto += f" (falha ao confirmar pausa: {_erro(e)})"
+    deps.banco.mudar_status(a.id, Status.erro_publicacao, "publicação recusada", erro=texto,
+                            ml_item_id=item_id)
+    raise TransicaoInvalida(texto)
+
+
 def publicar(anuncio_id: int, deps: Dependencias) -> None:
     banco = deps.banco
     a = _anuncio(deps, anuncio_id,
@@ -136,16 +176,26 @@ def publicar(anuncio_id: int, deps: Dependencias) -> None:
     _checar_produto(deps, a.sku)
 
     item_id = a.ml_item_id
-    if not item_id and a.status == Status.erro_publicacao:
+    if not item_id:
+        # um item deste SKU pode já existir (falha anterior sem resposta): nunca duplicar
         try:
             achado = deps.ml.buscar_item_por_sku(a.sku)
-            if achado:
-                item_id = achado
-                banco.mudar_status(anuncio_id, Status.publicado_pausado,
-                                   "item existente adotado pelo SKU", ml_item_id=item_id)
         except Exception as e:
             banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e))
             return
+        if achado:
+            item_id = achado
+            banco.mudar_status(anuncio_id, Status.publicado_pausado,
+                               "item existente adotado pelo SKU", ml_item_id=item_id)
+
+    try:
+        bloqueios = verificar_margem(a, deps)
+    except Exception as e:
+        banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e),
+                           **({"ml_item_id": item_id} if item_id else {}))
+        return
+    if bloqueios:
+        _recusar_por_margem(deps, a, item_id, bloqueios)
 
     if not item_id:
         try:
@@ -174,6 +224,15 @@ def _tentar_ativar(deps: Dependencias, a: Anuncio) -> None:
     p = deps.banco.produto(a.sku)
     if p is None or deps.banco.produto_removido(a.sku) or not p.disponivel:
         deps.banco.mudar_status(a.id, Status.mapeado, "não ativado", erro=MSG_INDISPONIVEL)
+        return
+    try:
+        bloqueios = verificar_margem(a, deps)
+    except Exception as e:
+        deps.banco.mudar_status(a.id, Status.mapeado, "falha ao conferir margem", erro=_erro(e))
+        return
+    if bloqueios:
+        deps.banco.mudar_status(a.id, Status.mapeado, "não ativado",
+                                erro="Não ativado: " + "; ".join(bloqueios))
         return
     try:
         deps.ml.mudar_status_item(a.ml_item_id, "active")

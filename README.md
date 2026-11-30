@@ -164,12 +164,12 @@ Abra o arquivo `config.toml` em qualquer editor de texto. Salve e reinicie o pai
 | Status | Significado |
 |---|---|
 | `em_analise` | O produto foi escolhido e a IA está montando o rascunho (ou travou e dá para marcar de novo). |
-| `rascunho` | Rascunho pronto, esperando a sua aprovação. |
+| `rascunho` | Rascunho pronto, esperando a sua aprovação. Se a publicação foi recusada porque o custo mudou e o lucro ficou abaixo do piso (ou surgiu um alerta no catálogo), o anúncio volta para cá com o motivo. |
 | `aprovado` | Você aprovou. Está pronto para publicar. |
 | `rejeitado` | Você rejeitou. Não será publicado. |
 | `publicado_pausado` | Criado no Mercado Livre, ainda pausado. |
 | `aguardando_mapeamento` | Esperando você mapear na plataforma e clicar em Mapeado. |
-| `mapeado` | Você marcou como mapeado. Se a ativação falhou, aparece o motivo e o botão **Ativar**. |
+| `mapeado` | Você marcou como mapeado. Se a ativação falhou (inclusive por lucro abaixo do piso com o custo atual), aparece o motivo e o botão **Ativar**. |
 | `ativo` | Anúncio no ar e mapeado. |
 | `erro_publicacao` | Falha ao publicar. Veja o erro na aba Mapeamento. |
 

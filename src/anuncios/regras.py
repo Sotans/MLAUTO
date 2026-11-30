@@ -37,6 +37,21 @@ def _descricao_proibida(desc: str) -> str | None:
     return None
 
 
+def problemas_do_produto(produto: ProdutoCatalogo, eans_duplicados: set[str]) -> list[Problema]:
+    """Alertas do catálogo que sempre bloqueiam (conferidos na aprovação, publicação e ativação)."""
+    ps: list[Problema] = []
+    if produto.ean and produto.ean in eans_duplicados:
+        ps.append(Problema(campo="ean", mensagem="EAN repetido em outro produto do catálogo",
+                           severidade="bloqueia"))
+    if "sku_duplicado" in produto.alertas:
+        ps.append(Problema(campo="sku", mensagem="SKU repetido na planilha do fornecedor",
+                           severidade="bloqueia"))
+    if "custo_invalido" in produto.alertas:
+        ps.append(Problema(campo="preco", mensagem="Custo do fornecedor inválido na planilha",
+                           severidade="bloqueia"))
+    return ps
+
+
 def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
             eans_duplicados: set[str], cfg: Config) -> list[Problema]:
     ps: list[Problema] = []
@@ -62,13 +77,10 @@ def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
         if oid not in presentes:
             add("atributos", f"Atributo obrigatório ausente: {oid}")
 
-    if produto.ean and produto.ean in eans_duplicados:
-        add("ean", "EAN repetido em outro produto do catálogo")
+    ps.extend(problemas_do_produto(produto, eans_duplicados))
 
     if r.preco.get("abaixo_do_piso"):
         add("preco", "Preço abaixo do piso de margem")
-    if "custo_invalido" in produto.alertas:
-        add("preco", "Custo do fornecedor inválido na planilha")
 
     if not r.imagens:
         add("imagens", "Nenhuma imagem")

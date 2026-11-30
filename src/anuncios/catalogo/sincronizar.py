@@ -7,6 +7,8 @@ from pathlib import Path
 from anuncios.catalogo.importador import ler_planilha
 from anuncios.db import Banco, Status, agora
 
+_NO_ML = (Status.ativo, Status.mapeado, Status.aguardando_mapeamento, Status.publicado_pausado)
+
 
 @dataclass
 class RelatorioImportacao:
@@ -14,7 +16,7 @@ class RelatorioImportacao:
     removidos: list[str] = field(default_factory=list)
     custo_alterado: list[tuple[str, Decimal, Decimal]] = field(default_factory=list)
     disponibilidade_alterada: list[tuple[str, bool]] = field(default_factory=list)
-    ativos_afetados: list[str] = field(default_factory=list)
+    ativos_afetados: list[str] = field(default_factory=list)  # ativos ou pausados já no ML
     total_alertas: int = 0
 
 
@@ -39,7 +41,8 @@ def sincronizar(banco: Banco, caminho: Path) -> RelatorioImportacao:
             rel.removidos.append(sku)
         afetados = set(rel.removidos) | {s for s, _, _ in rel.custo_alterado} \
             | {s for s, disp in rel.disponibilidade_alterada if not disp}
-        ativos = {a.sku for a in banco.anuncios(Status.ativo)}
+        # tudo que já existe no ML: ativo ou ainda pausado a caminho da ativação
+        ativos = {a.sku for s in _NO_ML for a in banco.anuncios(s)}
         rel.ativos_afetados = sorted(afetados & ativos)
         banco._con.execute(
             "INSERT INTO importacoes (arquivo, em, resumo_json) VALUES (?, ?, ?)",

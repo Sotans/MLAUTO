@@ -194,7 +194,7 @@ def test_falha_na_descricao_guarda_item_e_nao_duplica(banco):
     assert a.erro.startswith("MLErro: ")
     publicar(aid, deps)
     assert ml.chamadas.count("criar_item") == 1
-    assert ("buscar_sku", "S1") not in ml.chamadas
+    assert ml.chamadas.count(("buscar_sku", "S1")) == 1  # só antes de criar; o retry usa o id guardado
     assert banco.anuncio(aid).status == Status.aguardando_mapeamento
 
 
@@ -232,7 +232,13 @@ def test_publicar_recusa_rascunho_com_bloqueio_ou_abaixo_do_piso(banco, r):
 
 
 def test_erro_apos_criar_item_sem_resposta_adota_item_existente(banco):
-    ml = MLFalso(erro_criar=MLErro(503, "timeout"), achado_por_sku="MLB777")
+    ml = MLFalso(erro_criar=MLErro(503, "timeout"))
+    criar = ml.criar_item
+
+    def cria_e_falha(payload):  # o item chega a ser criado, mas a resposta se perde
+        ml.achado_por_sku = "MLB777"
+        return criar(payload)
+    ml.criar_item = cria_e_falha
     aid, deps = aprovado(banco, ml)
     publicar(aid, deps)
     a = banco.anuncio(aid)
@@ -422,3 +428,108 @@ def test_marcar_mapeado_produto_removido_nao_ativa(banco):
     marcar_mapeado(aid, deps)
     a = banco.anuncio(aid)
     assert a.status == Status.mapeado and a.erro.startswith("Produto indisponível")
+
+
+# ---- margem e alertas conferidos de novo com o catálogo atual (C1, I2, I6, menor 7)
+
+def test_integracao_custo_sobe_depois_de_aprovar_recusa_publicar(banco, construir_planilha):
+    from anuncios.catalogo.sincronizar import sincronizar
+    from tests.conftest import linha
+    sincronizar(banco, construir_planilha([linha(SKU="S1", **{"Preço": "50"})], nome="v1.xlsx"))
+    aid = banco.criar_anuncio("S1")
+    banco.mudar_status(aid, Status.rascunho,
+                       rascunho_json=rascunho(preco={"preco": "99.90"}).model_dump_json())
+    ml = MLFalso()
+    deps = Dependencias(banco, ml, None, Config())
+    aprovar(aid, deps)
+    assert banco.anuncio(aid).status == Status.aprovado
+    sincronizar(banco, construir_planilha([linha(SKU="S1", **{"Preço": "95"})], nome="v2.xlsx"))
+    with pytest.raises(TransicaoInvalida, match="piso"):
+        publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rascunho and a.ml_item_id is None and "piso" in a.erro
+    assert "criar_item" not in ml.chamadas
+
+
+@pytest.mark.parametrize("alerta", ["sku_duplicado", "custo_invalido", "ean_duplicado"])
+def test_publicar_recusa_alerta_surgido_depois_de_aprovar(banco, alerta):
+    ml = MLFalso()
+    aid, deps = aprovado(banco, ml)
+    banco.upsert_produto(produto(alertas=[alerta]))
+    with pytest.raises(TransicaoInvalida):
+        publicar(aid, deps)
+    assert banco.anuncio(aid).status == Status.rascunho
+    assert "criar_item" not in ml.chamadas
+
+
+def test_publicar_com_item_existente_e_margem_ruim_fica_em_erro_pausado(banco):
+    ml = MLFalso(falha_descricao=1)
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    assert banco.anuncio(aid).status == Status.erro_publicacao
+    banco.upsert_produto(produto(custo=Decimal("190")))
+    ml.status_atual = "active"
+    with pytest.raises(TransicaoInvalida, match="piso"):
+        publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.erro_publicacao and a.ml_item_id == "MLB123" and "piso" in a.erro
+    assert ml.status_atual == "paused"
+    assert ml.chamadas.count("criar_item") == 1
+
+
+def test_publicar_de_aprovado_adota_item_achado_pelo_sku(banco):
+    ml = MLFalso(achado_por_sku="MLB555")
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert "criar_item" not in ml.chamadas
+    assert a.ml_item_id == "MLB555" and a.status == Status.aguardando_mapeamento
+
+
+def test_publicar_de_aprovado_busca_sku_antes_de_criar(banco):
+    ml = MLFalso()
+    aid, deps = aprovado(banco, ml)
+    publicar(aid, deps)
+    assert ml.chamadas.index(("buscar_sku", "S1")) < ml.chamadas.index("criar_item")
+
+
+def test_marcar_mapeado_com_custo_maior_nao_ativa(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    banco.upsert_produto(produto(custo=Decimal("190")))
+    marcar_mapeado(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.mapeado and "piso" in a.erro
+    assert ("mudar_status_item", "MLB123", "active") not in ml.chamadas
+
+
+def test_ativar_com_custo_maior_recusa(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    banco.upsert_produto(produto(custo=Decimal("190")))
+    marcar_mapeado(aid, deps)
+    with pytest.raises(TransicaoInvalida, match="piso"):
+        ativar(aid, deps)
+    assert banco.anuncio(aid).status == Status.mapeado
+    assert ("mudar_status_item", "MLB123", "active") not in ml.chamadas
+    banco.upsert_produto(produto())
+    ativar(aid, deps)
+    assert banco.anuncio(aid).status == Status.ativo
+
+
+def test_ativar_com_sku_duplicado_recusa(banco):
+    ml = MLFalso()
+    aid, deps = aguardando(banco, ml)
+    banco.upsert_produto(produto(alertas=["sku_duplicado"]))
+    marcar_mapeado(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.mapeado and "SKU repetido" in a.erro
+
+
+def test_verificar_margem_ok_e_falha(banco):
+    from anuncios.fluxo import verificar_margem
+    aid, deps = aprovado(banco, MLFalso())
+    assert verificar_margem(banco.anuncio(aid), deps) == []
+    banco.upsert_produto(produto(custo=Decimal("190")))
+    msgs = verificar_margem(banco.anuncio(aid), deps)
+    assert len(msgs) == 1 and "piso" in msgs[0]

@@ -91,3 +91,12 @@ def test_erro_no_meio_faz_rollback(banco, planilha, planilha_v2, monkeypatch):
         sincronizar(banco, planilha_v2)
     assert "LEVE" in banco.skus_ativos()
     assert banco.produto("FRIG").custo == Decimal("87.99")
+
+
+@pytest.mark.parametrize("status", [Status.publicado_pausado, Status.aguardando_mapeamento,
+                                    Status.mapeado])
+def test_anuncio_no_ml_ainda_nao_ativo_conta_como_afetado(banco, planilha, planilha_v2, status):
+    sincronizar(banco, planilha)
+    banco.mudar_status(banco.criar_anuncio("FRIG"), status)
+    banco.mudar_status(banco.criar_anuncio("LEVE"), Status.aprovado)  # ainda não está no ML
+    assert sincronizar(banco, planilha_v2).ativos_afetados == ["FRIG"]
