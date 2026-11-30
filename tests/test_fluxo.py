@@ -112,7 +112,9 @@ def test_aprovar_com_bloqueio_recusa(banco):
 
 def test_aprovar_ok_revalida_e_guarda_problemas(banco):
     ml = MLFalso()
-    aid, deps = montar(banco, ml, r=rascunho(problemas=[Problema(campo="x", mensagem="velho", severidade="bloqueia")]))
+    # problema determinístico antigo (origem "regra") é recalculado; o velho some
+    aid, deps = montar(banco, ml, r=rascunho(problemas=[
+        Problema(campo="x", mensagem="velho", severidade="bloqueia", origem="regra")]))
     aprovar(aid, deps)
     a = banco.anuncio(aid)
     assert a.status == Status.aprovado
@@ -533,3 +535,50 @@ def test_verificar_margem_ok_e_falha(banco):
     banco.upsert_produto(produto(custo=Decimal("190")))
     msgs = verificar_margem(banco.anuncio(aid), deps)
     assert len(msgs) == 1 and "piso" in msgs[0]
+
+
+# ---- bloqueios do revisor (IA) só passam com liberação explícita (I3)
+
+def _revisor(sev="bloqueia", origem="revisor"):
+    return Problema(campo="titulo", mensagem="parece produto licenciado", severidade=sev, origem=origem)
+
+
+@pytest.mark.parametrize("origem", ["revisor", "gerador"])
+def test_aprovar_bloqueio_do_revisor_recusa_e_mantem_problema(banco, origem):
+    aid, deps = montar(banco, MLFalso(), r=rascunho(problemas=[_revisor(origem=origem)]))
+    with pytest.raises(TransicaoInvalida, match="licenciado"):
+        aprovar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rascunho
+    assert any(p["mensagem"] == "parece produto licenciado" and p["severidade"] == "bloqueia"
+               and p["origem"] == origem for p in a.rascunho["problemas"])
+
+
+def test_aprovar_liberando_revisor_vira_aviso(banco):
+    aid, deps = montar(banco, MLFalso(), r=rascunho(problemas=[_revisor(), _revisor("aviso")]))
+    aprovar(aid, deps, liberar_revisor=True)
+    a = banco.anuncio(aid)
+    assert a.status == Status.aprovado
+    ps = [p for p in a.rascunho["problemas"] if p["origem"] == "revisor"]
+    assert {(p["severidade"], p["mensagem"]) for p in ps} == {
+        ("aviso", "parece produto licenciado (liberado pelo operador)"),
+        ("aviso", "parece produto licenciado")}
+    publicar(aid, deps)
+    assert banco.anuncio(aid).status == Status.aguardando_mapeamento
+
+
+def test_aprovar_liberar_revisor_nao_libera_regra(banco):
+    aid, deps = montar(banco, MLFalso(), r=rascunho(titulo="", problemas=[_revisor()]))
+    with pytest.raises(TransicaoInvalida, match="Título vazio"):
+        aprovar(aid, deps, liberar_revisor=True)
+    assert banco.anuncio(aid).status == Status.rascunho
+
+
+def test_aprovar_mantem_aviso_do_revisor(banco):
+    aid, deps = montar(banco, MLFalso(), r=rascunho(problemas=[_revisor("aviso")]))
+    aprovar(aid, deps)
+    assert any(p["origem"] == "revisor" for p in banco.anuncio(aid).rascunho["problemas"])
+
+
+def test_problema_antigo_sem_origem_e_regra():
+    assert Problema(campo="x", mensagem="m", severidade="aviso").origem == "regra"

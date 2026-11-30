@@ -157,7 +157,39 @@ def test_foto_principal_nao_conforme_e_problemas_do_revisor(tmp_path, banco):
     r = gerar_rascunho(aid, deps)
     assert [p.mensagem for p in r.problemas].count("y") == 1
     assert any("fundo branco" in p.mensagem for p in r.problemas)
-    assert len(r.imagens) == 2
+    # o agente não escolheu nenhuma foto: cai na imagem do catálogo, com aviso
+    assert r.imagens == ["https://x.com/i.jpg"]
+    assert any(p.mensagem == "Agente de imagens não selecionou fotos; revise as imagens"
+               and p.severidade == "aviso" for p in r.problemas)
+
+
+def test_fotos_rejeitadas_pelo_agente_nao_entram(tmp_path, banco):
+    resp = respostas(imagens=SelecaoImagens(ordem=["b.jpg", "b.jpg"], principal_conforme=True,
+                                            observacoes="a.jpg tem marca d'água"))
+    aid, deps = montar(tmp_path, banco, resp=resp)
+    r = gerar_rascunho(aid, deps)
+    assert [p.rsplit("/", 1)[-1] for p in r.imagens] == ["b.jpg"]
+
+
+def test_agente_sem_fotos_e_sem_imagem_do_catalogo_usa_arquivos(tmp_path, banco):
+    resp = respostas(imagens=SelecaoImagens(ordem=["x.jpg"], principal_conforme=True, observacoes=""))
+    aid, deps = montar(tmp_path, banco, prod=produto(imagem_url=None), resp=resp)
+    r = gerar_rascunho(aid, deps)
+    assert [p.rsplit("/", 1)[-1] for p in r.imagens] == ["a.jpg", "b.jpg"]
+    assert any("não selecionou fotos" in p.mensagem for p in r.problemas)
+
+
+def test_origem_dos_problemas(tmp_path, banco):
+    resp = respostas(
+        categoria=EscolhaCategoria(category_id="MLB999", justificativa="x"),
+        revisor=Revisao(problemas=[Problema(campo="t", mensagem="r", severidade="bloqueia",
+                                            origem="regra")]))
+    aid, deps = montar(tmp_path, banco, prod=produto(peso_kg=None), resp=resp)
+    r = gerar_rascunho(aid, deps)
+    origem = {p.mensagem: p.origem for p in r.problemas}
+    assert origem["r"] == "revisor"  # o LLM não decide a origem
+    assert origem["sem peso/medidas para calcular frete"] == "regra"  # recalculado na aprovação
+    assert any(p.campo == "categoria" and p.origem == "gerador" for p in r.problemas)
 
 
 def test_status_invalido_nao_gera(tmp_path, banco):

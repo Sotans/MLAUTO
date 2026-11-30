@@ -116,8 +116,9 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     lt = cfg.preco.listing_type_id
     extras: list[Problema] = []
 
-    def aviso(campo: str, msg: str, sev: str = "aviso") -> None:
-        extras.append(Problema(campo=campo, mensagem=msg, severidade=sev))  # type: ignore[arg-type]
+    def aviso(campo: str, msg: str, sev: str = "aviso", origem: str = "gerador") -> None:
+        extras.append(Problema(campo=campo, mensagem=msg, severidade=sev,  # type: ignore[arg-type]
+                               origem=origem))  # type: ignore[arg-type]
 
     # 1. categoria
     candidatas = ml.prever_categoria(produto.nome)
@@ -153,7 +154,7 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     # 4. preço
     frete_fn = frete_fn_para(produto, ml, lt)
     if frete_fn is None:
-        aviso("frete", "sem peso/medidas para calcular frete", "bloqueia")
+        aviso("frete", "sem peso/medidas para calcular frete", "bloqueia", "regra")  # recalculado na aprovação
         frete_fn = lambda p: Decimal("0")  # noqa: E731
     try:
         preco = preco_para_dict(calcular_preco(
@@ -173,9 +174,14 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
             conteudo.append(imagem_para_conteudo(str(f.caminho)))
         sel = llm.estruturado("imagens", prompts.SISTEMA_IMAGENS, conteudo, SelecaoImagens)
         por_nome = {f.caminho.name: f for f in usadas}
+        # só as fotos que o agente escolheu, na ordem dele (as demais foram rejeitadas)
         nomes = [n for n in dict.fromkeys(sel.ordem) if n in por_nome]
-        nomes += [n for n in por_nome if n not in nomes]
-        imagens = [str(por_nome[n].caminho.resolve()) for n in nomes]
+        if nomes:
+            imagens = [str(por_nome[n].caminho.resolve()) for n in nomes]
+        else:
+            aviso("imagens", "Agente de imagens não selecionou fotos; revise as imagens")
+            imagens = [produto.imagem_url] if produto.imagem_url else \
+                [str(f.caminho.resolve()) for f in usadas]
         principal_ok = sel.principal_conforme
     elif produto.imagem_url:
         aviso("imagens", "sem .zip de fotos; usando apenas a imagem principal do catálogo")
@@ -199,6 +205,8 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     revisao = llm.estruturado(
         "revisor", prompts.SISTEMA_REVISOR,
         _texto({"rascunho": r.model_dump(), "produto": dados_prod}), Revisao)
-    r.problemas = _sem_duplicatas(problemas + revisao.problemas)
+    do_revisor = [Problema(campo=p.campo, mensagem=p.mensagem, severidade=p.severidade, origem="revisor")
+                  for p in revisao.problemas]
+    r.problemas = _sem_duplicatas(problemas + do_revisor)
     r.custo_llm_usd = getattr(llm, "custo_usd", 0.0) - custo_antes
     return r

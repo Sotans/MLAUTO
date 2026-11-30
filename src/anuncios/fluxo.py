@@ -83,11 +83,31 @@ def verificar_margem(a: Anuncio, deps: Dependencias) -> list[str]:
     return msgs
 
 
-def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | None = None) -> None:
+SUFIXO_LIBERADO = " (liberado pelo operador)"
+
+
+def _problemas_dos_agentes(r: Rascunho, liberar_revisor: bool) -> list[Problema]:
+    """Problemas não determinísticos (revisor/gerador) seguem no rascunho; com liberação do
+    operador, os bloqueantes viram aviso."""
+    saida = []
+    for p in r.problemas:
+        if p.origem == "regra":
+            continue  # recalculados a seguir
+        if liberar_revisor and p.severidade == "bloqueia":
+            p = p.model_copy(update={"severidade": "aviso", "mensagem": p.mensagem + SUFIXO_LIBERADO})
+        saida.append(p)
+    return saida
+
+
+def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | None = None,
+            liberar_revisor: bool = False) -> None:
+    """Regras determinísticas sempre bloqueiam; bloqueios do revisor (IA) só passam com
+    `liberar_revisor=True`."""
     a = _anuncio(deps, anuncio_id, {Status.rascunho}, "aprovar")
     r = rascunho_editado if rascunho_editado is not None else _rascunho(a)
     if r.sku != a.sku:
         raise TransicaoInvalida(f"Rascunho do SKU {r.sku} não pertence ao anúncio do SKU {a.sku}")
+    dos_agentes = _problemas_dos_agentes(r, liberar_revisor)
     produto = deps.banco.produto(a.sku)
     if produto is None:
         raise TransicaoInvalida(f"Produto {a.sku} não está no catálogo")
@@ -96,12 +116,16 @@ def aprovar(anuncio_id: int, deps: Dependencias, rascunho_editado: Rascunho | No
                              "atributos": com_atributos_fixos(r.atributos, produto)})
     obrigatorios = deps.ml.atributos_obrigatorios(r.category_id)
     r = r.model_copy(update={"problemas": extra + validar(
-        r, produto, obrigatorios, deps.banco.eans_duplicados(), deps.cfg)})
+        r, produto, obrigatorios, deps.banco.eans_duplicados(), deps.cfg) + dos_agentes})
     bloqueios = _bloqueios(r)
     if bloqueios:
         deps.banco.mudar_status(anuncio_id, Status.rascunho, "aprovação recusada: " + "; ".join(bloqueios),
                                 rascunho_json=r.model_dump_json())
-        raise TransicaoInvalida("Problemas bloqueantes: " + "; ".join(bloqueios))
+        dica = ""
+        if any(p.severidade == "bloqueia" for p in dos_agentes):
+            dica = (" (bloqueios do revisor/IA podem ser liberados marcando "
+                    "'Ignorar bloqueios do revisor (IA)')")
+        raise TransicaoInvalida("Problemas bloqueantes: " + "; ".join(bloqueios) + dica)
     deps.banco.mudar_status(anuncio_id, Status.aprovado, rascunho_json=r.model_dump_json(), erro=None)
 
 

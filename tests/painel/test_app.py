@@ -133,3 +133,22 @@ def test_status_mostra_contagem(deps):
     at = abrir(deps)
     assert not at.exception
     assert any(m.label == "aguardando_mapeamento" and m.value == "1" for m in at.metric)
+
+
+def test_aprovar_liberando_bloqueio_do_revisor(deps):
+    from anuncios.agentes.esquemas import Problema
+    deps.banco.upsert_produto(produto())
+    aid = deps.banco.criar_anuncio("S1")
+    r = rascunho().model_copy(update={"problemas": [
+        Problema(campo="titulo", mensagem="licenciado?", severidade="bloqueia", origem="revisor")]})
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=r.model_dump_json())
+    at = abrir(deps)
+    next(b for b in at.button if b.label == "Aprovar").click()
+    at.run()
+    assert deps.banco.anuncio(aid).status == Status.rascunho
+    assert any("licenciado?" in w.value for w in at.warning)
+    at.checkbox(key=f"liberar_{aid}").check()
+    next(b for b in at.button if b.label == "Aprovar").click()
+    at.run()
+    assert not at.exception
+    assert deps.banco.anuncio(aid).status == Status.aprovado

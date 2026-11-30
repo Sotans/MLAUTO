@@ -162,9 +162,13 @@ def _composicao(preco: dict) -> None:
         col.metric(rotulo, f"R$ {Decimal(str(preco.get(chave, '0'))):.2f}")
 
 
+_ORIGEM = {"revisor": " [revisor IA]", "gerador": " [IA]"}
+
+
 def _problemas(r: Rascunho) -> None:
     for p in r.problemas:
-        (st.error if p.severidade == "bloqueia" else st.warning)(f"{p.campo}: {p.mensagem}")
+        texto = f"{p.campo}: {p.mensagem}{_ORIGEM.get(p.origem, '')}"
+        (st.error if p.severidade == "bloqueia" else st.warning)(texto)
 
 
 def _cartao(deps: Dependencias, a) -> None:
@@ -190,10 +194,12 @@ def _cartao(deps: Dependencias, a) -> None:
         _problemas(r)
         motivo = st.text_input("Motivo da rejeição", key=f"motivo_{a.id}")
         b1, b2, b3 = st.columns(3)
+        liberar = b1.checkbox("Ignorar bloqueios do revisor (IA)", key=f"liberar_{a.id}",
+                              help="Só os apontados pela IA; as regras fixas continuam bloqueando.")
         if b1.button("Aprovar", key=f"aprovar_{a.id}", type="primary"):
             novo = {**r.preco, "preco": f"{Decimal(str(preco)):.2f}"}
             editado = r.model_copy(update={"titulo": titulo, "descricao": descricao, "preco": novo})
-            if executar(fluxo.aprovar, a.id, deps, rascunho_editado=editado):
+            if executar(fluxo.aprovar, a.id, deps, rascunho_editado=editado, liberar_revisor=liberar):
                 avisar("success", f"{a.sku} aprovado.")
             st.rerun()
         if b2.button("Rejeitar", key=f"rejeitar_{a.id}"):

@@ -31,14 +31,21 @@ class SelecaoImagens(BaseModel):
     observacoes: str
 
 
-class Problema(BaseModel):
+class ProblemaRevisor(BaseModel):
+    """Problema como o agente revisor o devolve (a origem é definida pelo sistema)."""
     campo: str
     mensagem: str
     severidade: Literal["bloqueia", "aviso"]
 
 
+class Problema(ProblemaRevisor):
+    # "regra": determinístico, sempre recalculado na aprovação; "revisor"/"gerador": vindos dos
+    # agentes, guardados no rascunho e só liberados pelo operador
+    origem: Literal["regra", "revisor", "gerador"] = "regra"
+
+
 class Revisao(BaseModel):
-    problemas: list[Problema]
+    problemas: list[ProblemaRevisor]
 
 
 class Rascunho(BaseModel):

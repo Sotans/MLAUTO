@@ -126,7 +126,7 @@ O painel abre no navegador, com cinco abas: Catálogo, Fotos pendentes, Aprovaç
 3. No painel, aba **Catálogo**, escolha a planilha e clique em **Importar planilha**. Veja o relatório de mudanças.
 4. Ainda no **Catálogo**, filtre, marque os produtos (até o tamanho do lote) e clique em **Analisar**.
 5. Aba **Fotos pendentes**: ela lista os produtos sem fotos. Baixe o `.zip` de cada um na plataforma e salve em `entrada/imagens/` com o nome do SKU (veja a regra abaixo).
-6. Aba **Aprovação**: confira cada rascunho (título, descrição, fotos, preço e lucro). Edite se quiser, depois clique em **Aprovar** ou **Rejeitar** (com o motivo). **Gerar de novo** refaz o rascunho.
+6. Aba **Aprovação**: confira cada rascunho (título, descrição, fotos, preço e lucro). Edite se quiser, depois clique em **Aprovar** ou **Rejeitar** (com o motivo). **Gerar de novo** refaz o rascunho. Problemas em vermelho bloqueiam a aprovação. Os marcados com [revisor IA] ou [IA] podem ser liberados por você marcando **Ignorar bloqueios do revisor (IA)** antes de aprovar; as regras fixas (título, descrição, preço abaixo do piso, EAN/SKU repetido etc.) nunca são liberadas.
 7. Ainda em **Aprovação**, clique em **Publicar aprovados**. Os anúncios ficam pausados no Mercado Livre.
 8. Na plataforma do fornecedor: rode a captação de anúncios e aceite a sugestão pelo SKU (mapeamento).
 9. Volte ao painel, aba **Mapeamento**, e clique em **Mapeado** em cada anúncio. O sistema ativa o anúncio no Mercado Livre.
