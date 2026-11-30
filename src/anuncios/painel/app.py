@@ -2,13 +2,17 @@
 import streamlit as st
 
 from anuncios.painel import abas
-from anuncios.painel.servicos import montar_dependencias
+from anuncios.painel.servicos import ConfiguracaoAusente, montar_dependencias
 
 st.set_page_config(page_title="Anúncios ML", layout="wide")
 st.title("Anúncios Mercado Livre")
 
 if "deps" not in st.session_state:
-    st.session_state["deps"] = montar_dependencias()
+    try:
+        st.session_state["deps"] = montar_dependencias()
+    except ConfiguracaoAusente as e:
+        st.error(str(e))
+        st.stop()
 deps = st.session_state["deps"]
 
 abas.mostrar_avisos()

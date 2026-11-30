@@ -115,3 +115,16 @@ def test_nome_zip_maiusculas_minusculas(tmp_path):
     _zip(tmp_path, "abc-1.ZIP", {"a.jpg": _img_bytes()})
     assert skus_sem_fotos(tmp_path, ["ABC-1"]) == []
     assert len(fotos_do_sku(tmp_path, "ABC-1")) == 1
+
+
+@pytest.mark.parametrize("sku", ["../fora", "a/b", "a\\b", ".", "..", ".oculto"])
+def test_sku_invalido_para_pasta(tmp_path, sku):
+    with pytest.raises(ValueError, match="SKU inválido para pasta de imagens"):
+        fotos_do_sku(tmp_path / "imgs", sku)
+    assert not (tmp_path / "fora").exists()
+
+
+def test_skus_sem_fotos_lista_sku_invalido_como_faltando(tmp_path):
+    (tmp_path / "imgs").mkdir()
+    (tmp_path / "imgs" / "f.jpg").write_bytes(_img_bytes())  # "." apontaria para a própria pasta
+    assert skus_sem_fotos(tmp_path / "imgs", [".", "../imgs", "OK"]) == [".", "../imgs", "OK"]

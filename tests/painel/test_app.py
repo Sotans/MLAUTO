@@ -205,3 +205,34 @@ def test_mlfalso_demo_ignora_item_fechado():
     assert ml.buscar_item_por_sku("S1") == item
     ml.mudar_status_item(item, "closed")
     assert ml.buscar_item_por_sku("S1") is None
+
+
+def test_variaveis_ausentes_erro_claro(tmp_path, monkeypatch):
+    import shutil
+
+    from anuncios.painel import servicos
+    shutil.copy(Path(__file__).parents[2] / "config.toml", tmp_path / "config.toml")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(servicos, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.delenv("ANUNCIOS_DEMO", raising=False)
+    for v in ("ML_CLIENT_SECRET", "ML_REDIRECT_URI", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("ML_CLIENT_ID", "x")
+    monkeypatch.setenv("ML_REDIRECT_URI", "")
+    with pytest.raises(servicos.ConfiguracaoAusente) as e:
+        servicos.montar_dependencias()
+    msg = str(e.value)
+    assert "ML_CLIENT_SECRET" in msg and "ML_REDIRECT_URI" in msg and "ANTHROPIC_API_KEY" in msg
+    assert "ML_CLIENT_ID" not in msg and ".env" in msg
+
+
+def test_app_mostra_erro_de_configuracao(monkeypatch):
+    from anuncios.painel import servicos
+
+    def falha():
+        raise servicos.ConfiguracaoAusente("Faltam variáveis no arquivo .env: ML_CLIENT_ID")
+    monkeypatch.setattr(servicos, "montar_dependencias", falha)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert any("ML_CLIENT_ID" in e.value for e in at.error)
+    assert not at.tabs

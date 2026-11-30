@@ -15,6 +15,22 @@ from anuncios.db import Banco
 from anuncios.ml.cliente import MLErro
 
 
+VARIAVEIS_OBRIGATORIAS = ("ANTHROPIC_API_KEY", "ML_CLIENT_ID", "ML_CLIENT_SECRET", "ML_REDIRECT_URI")
+
+
+class ConfiguracaoAusente(RuntimeError):
+    """Faltam variáveis de ambiente (normalmente no arquivo .env)."""
+
+
+def _checar_variaveis() -> None:
+    faltando = [v for v in VARIAVEIS_OBRIGATORIAS if not os.environ.get(v)]
+    if faltando:
+        raise ConfiguracaoAusente(
+            "Faltam variáveis no arquivo .env: " + ", ".join(faltando)
+            + ". Copie .env.example para .env, preencha os valores e reinicie o painel "
+              "(ou use ANUNCIOS_DEMO=1 para o modo demonstração).")
+
+
 class MLFalso:
     """Mercado Livre determinístico, sem rede, para o modo demo."""
 
@@ -121,6 +137,8 @@ def montar_dependencias() -> Dependencias:
     demo = os.environ.get("ANUNCIOS_DEMO") == "1"
     if demo:
         cfg = _config_demo(cfg)
+    else:
+        _checar_variaveis()
     c = cfg.caminhos
     c.banco.parent.mkdir(parents=True, exist_ok=True)
     c.entrada.mkdir(parents=True, exist_ok=True)

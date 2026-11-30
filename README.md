@@ -192,6 +192,7 @@ python -m anuncios.ml.login
 ```
 
 - **`erro_publicacao`**: leia a mensagem na aba **Mapeamento**, em "Erros de publicação". Se for falha passageira, clique em **Tentar de novo**. Se o rascunho precisa de correção e ainda não existe item no Mercado Livre, clique em **Voltar para rascunho**, corrija e aprove de novo. Se já existe item (o painel avisa "O item pode estar ativo no ML"), confira no painel do Mercado Livre e, para recomeçar, clique em **Descartar item no ML**: o item é fechado no Mercado Livre (definitivo) e o anúncio volta para rascunho.
+- **"Faltam variáveis no arquivo .env"** ao abrir o painel: preencha no `.env` as variáveis listadas na mensagem (passo 4) e reinicie o painel.
 - **Planilha inválida**: confira se é o arquivo baixado do fornecedor, sem alterações nas colunas.
 - **Anúncio sem fotos**: salve o `.zip` na pasta certa, com o nome certo, e ele sai da lista de Fotos pendentes.
 - **Custo de IA**: a aba **Status** mostra o custo estimado em dólares.

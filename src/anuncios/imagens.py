@@ -37,8 +37,20 @@ def _imagens_na_pasta(destino: Path) -> list[Path]:
     )
 
 
+def _sku_seguro(sku: str) -> bool:
+    return bool(sku) and "/" not in sku and "\\" not in sku and not sku.startswith(".")
+
+
+def _validar_sku(sku: str) -> None:
+    """O SKU vira nome de pasta: nada de separadores, '.', '..' ou nome oculto."""
+    if not _sku_seguro(sku):
+        raise ValueError(f"SKU inválido para pasta de imagens: {sku!r}")
+
+
 def skus_sem_fotos(pasta: Path, skus: list[str]) -> list[str]:
-    return [s for s in skus if _achar_zip(pasta, s) is None and not _imagens_na_pasta(pasta / s)]
+    """SKUs sem .zip nem pasta de fotos; SKU inválido para pasta conta como sem fotos."""
+    return [s for s in skus if not _sku_seguro(s)
+            or (_achar_zip(pasta, s) is None and not _imagens_na_pasta(pasta / s))]
 
 
 def _extrair(zip_path: Path, destino: Path, sku: str) -> None:
@@ -95,6 +107,7 @@ def tem_fundo_branco(caminho: Path) -> bool:
 
 
 def fotos_do_sku(pasta: Path, sku: str) -> list[Foto]:
+    _validar_sku(sku)
     destino = pasta / sku
     if not _imagens_na_pasta(destino):
         zip_path = _achar_zip(pasta, sku)
