@@ -76,3 +76,23 @@ def test_planilha_real_amostra():
     ps = ler_planilha(REAL)
     assert len(ps) == 5453 and sum(p.disponivel for p in ps) > 1000
     assert all(p.ean is None or p.ean.isdigit() for p in ps)
+
+
+@pytest.mark.parametrize("bruto", ["", "abc", "-5", "0", "nan", "inf"])
+def test_custo_invalido(construir_planilha, bruto):
+    (p,) = ler_planilha(construir_planilha([linha(**{"Preço": bruto})]))
+    assert p.custo == Decimal("0.00") and "custo_invalido" in p.alertas
+
+
+@pytest.mark.parametrize("bruto,esperado", [
+    ("1.234,56", "1234.56"), ("12,5", "12.50"), ("87.99", "87.99"), ("1.234.567,8", "1234567.80"),
+])
+def test_custo_formato_brasileiro(construir_planilha, bruto, esperado):
+    (p,) = ler_planilha(construir_planilha([linha(**{"Preço": bruto})]))
+    assert p.custo == Decimal(esperado) and "custo_invalido" not in p.alertas
+
+
+def test_peso_e_dimensao_nao_finitos(construir_planilha):
+    (p,) = ler_planilha(construir_planilha([linha(**{"Peso (kg)": "nan", "Largura (cm)": "inf"})]))
+    assert p.peso_kg is None and "peso_invalido" in p.alertas
+    assert p.largura_cm is None and "dimensao_invalida" in p.alertas

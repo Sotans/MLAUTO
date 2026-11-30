@@ -1,4 +1,9 @@
-"""Leitura e normalização da planilha do fornecedor (.xlsx ou .csv)."""
+"""Leitura e normalização da planilha do fornecedor (.xlsx ou .csv).
+
+Códigos de alerta: peso_em_gramas, peso_invalido, dimensao_invalida, sem_imagem,
+sem_ean, sku_duplicado, ean_duplicado, custo_invalido.
+"""
+import math
 import re
 from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -20,12 +25,19 @@ def _texto(valor) -> str:
     return str(valor).strip()
 
 
+def _normalizar_decimal(texto: str) -> str:
+    """Aceita formato BR ("1.234,56") e ponto decimal ("87.99")."""
+    if "," in texto:
+        return texto.replace(".", "").replace(",", ".")
+    return texto
+
+
 def _numero(valor) -> float | None:
-    t = _texto(valor).replace(",", ".")
     try:
-        return float(t)
+        n = float(_normalizar_decimal(_texto(valor)))
     except ValueError:
         return None
+    return n if math.isfinite(n) else None
 
 
 def _ean(valor) -> str | None:
@@ -43,11 +55,15 @@ def _ncm(valor) -> str | None:
     return t or None
 
 
-def _custo(valor) -> Decimal:
+def _custo(valor, alertas: list[str]) -> Decimal:
+    """Custo com 2 casas; vazio/inválido/<=0 vira 0.00 e gera `custo_invalido`."""
     try:
-        d = Decimal(_texto(valor).replace(",", "."))
+        d = Decimal(_normalizar_decimal(_texto(valor)))
     except InvalidOperation:
         d = Decimal(0)
+    if not d.is_finite() or d <= 0:
+        alertas.append("custo_invalido")
+        return Decimal("0.00")
     return d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
@@ -103,6 +119,7 @@ def ler_planilha(caminho: Path) -> list[ProdutoCatalogo]:
         largura = _dimensao(r["Largura (cm)"], alertas)
         altura = _dimensao(r["Altura (cm)"], alertas)
         comprimento = _dimensao(r["Comprimento (cm)"], alertas)
+        custo = _custo(r["Preço"], alertas)
         ean = _ean(r["EAN"])
         if ean is None:
             alertas.append("sem_ean")
@@ -118,7 +135,7 @@ def ler_planilha(caminho: Path) -> list[ProdutoCatalogo]:
             fornecedor=_texto(r["Fornecedor"]),
             uf=_texto(r["Estado do Fornecedor"]),
             disponivel=_texto(r["Disponibilidade"]) == "Disponível",
-            custo=_custo(r["Preço"]),
+            custo=custo,
             ean=ean,
             ncm=_ncm(r["NCM"]),
             peso_kg=peso,
