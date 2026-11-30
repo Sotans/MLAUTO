@@ -102,3 +102,13 @@ def test_produto_removido(banco, planilha):
     assert banco.produto_removido(p.sku) is True
     banco.upsert_produto(p)
     assert banco.produto_removido(p.sku) is False
+
+
+def test_eventos_recentes_do_mais_novo_ao_mais_antigo(banco):
+    from anuncios.db import Status
+    aid = banco.criar_anuncio("S1")
+    banco.mudar_status(aid, Status.rascunho, "um")
+    banco.mudar_status(aid, Status.aprovado, "dois")
+    ev = banco.eventos_recentes(limite=1)
+    assert len(ev) == 1 and ev[0]["detalhe"] == "dois" and ev[0]["sku"] == "S1"
+    assert [e["detalhe"] for e in banco.eventos_recentes()] == ["dois", "um"]

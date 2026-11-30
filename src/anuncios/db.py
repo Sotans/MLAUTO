@@ -68,7 +68,7 @@ def _de_json(texto: str) -> ProdutoCatalogo:
 
 class Banco:
     def __init__(self, caminho: Path):
-        self._con = sqlite3.connect(caminho)
+        self._con = sqlite3.connect(caminho, check_same_thread=False)
         self._con.row_factory = sqlite3.Row
         self._em_transacao = False
         self._con.executescript(_ESQUEMA)
@@ -175,3 +175,10 @@ class Banco:
             "INSERT INTO eventos (anuncio_id, de_status, para_status, detalhe, em) VALUES (?, ?, ?, ?, ?)",
             (id, atual.value, Status(para).value, detalhe, t))
         self._commit()
+
+    def eventos_recentes(self, limite: int = 50) -> list[dict]:
+        rs = self._con.execute(
+            "SELECT e.id, e.anuncio_id, a.sku, e.de_status, e.para_status, e.detalhe, e.em "
+            "FROM eventos e LEFT JOIN anuncios a ON a.id = e.anuncio_id ORDER BY e.id DESC LIMIT ?",
+            (limite,))
+        return [dict(r) for r in rs]
