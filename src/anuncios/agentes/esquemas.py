@@ -1,0 +1,63 @@
+"""Esquemas pydantic trocados com os agentes de LLM."""
+from typing import Literal
+
+from pydantic import BaseModel
+
+from anuncios.preco import ResultadoPreco
+
+
+class EscolhaCategoria(BaseModel):
+    category_id: str
+    justificativa: str
+
+
+class Copy(BaseModel):
+    titulo: str
+    descricao: str
+
+
+class AtributoValor(BaseModel):
+    id: str
+    value_name: str
+
+
+class FichaTecnica(BaseModel):
+    atributos: list[AtributoValor]
+
+
+class SelecaoImagens(BaseModel):
+    ordem: list[str]
+    principal_conforme: bool
+    observacoes: str
+
+
+class Problema(BaseModel):
+    campo: str
+    mensagem: str
+    severidade: Literal["bloqueia", "aviso"]
+
+
+class Revisao(BaseModel):
+    problemas: list[Problema]
+
+
+class Rascunho(BaseModel):
+    sku: str
+    category_id: str
+    titulo: str
+    descricao: str
+    atributos: list[AtributoValor]
+    preco: dict
+    imagens: list[str]
+    listing_type_id: str
+    problemas: list[Problema]
+    custo_llm_usd: float
+
+
+def preco_para_dict(r: ResultadoPreco) -> dict:
+    """Serializa o resultado de preço (Decimal como string) para o rascunho."""
+    return {
+        "preco": str(r.preco), "custo": str(r.custo), "comissao": str(r.comissao),
+        "frete": str(r.frete), "imposto": str(r.imposto), "lucro": str(r.lucro),
+        "abaixo_do_piso": r.abaixo_do_piso,
+    }

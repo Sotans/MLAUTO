@@ -1,0 +1,84 @@
+"""Regras determinísticas de validação de rascunhos."""
+import re
+import unicodedata
+
+from anuncios.agentes.esquemas import Problema, Rascunho
+from anuncios.catalogo.modelos import ProdutoCatalogo
+from anuncios.config import Config
+
+_LIMITE_TITULO = 60
+
+_RE_URL = re.compile(r"https?|www\.|\b\w+\.(?:com|br|net)\b")
+_RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+")
+_RE_TELEFONE = re.compile(r"(?<!\d)(?:\d[\s.\-()]*){8,}")
+_RE_WHATSAPP = re.compile(r"\b(?:whatsapp|zap)\b")
+_RE_HTML = re.compile(r"<[a-zA-Z/][^>]*>")
+
+
+def _norm(s: str) -> str:
+    d = unicodedata.normalize("NFKD", s)
+    return "".join(c for c in d if not unicodedata.combining(c)).casefold()
+
+
+def _contem_termo(texto: str, termos: list[str]) -> str | None:
+    t = _norm(texto)
+    for termo in termos:
+        if _norm(termo) in t:
+            return termo
+    return None
+
+
+def _descricao_proibida(desc: str) -> str | None:
+    n = _norm(desc)
+    for rx, nome in ((_RE_URL, "URL"), (_RE_EMAIL, "e-mail"), (_RE_TELEFONE, "telefone"),
+                     (_RE_WHATSAPP, "WhatsApp"), (_RE_HTML, "tag HTML")):
+        if rx.search(n):
+            return nome
+    return None
+
+
+def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
+            eans_duplicados: set[str], cfg: Config) -> list[Problema]:
+    ps: list[Problema] = []
+
+    def add(campo: str, msg: str, sev: str = "bloqueia") -> None:
+        ps.append(Problema(campo=campo, mensagem=msg, severidade=sev))  # type: ignore[arg-type]
+
+    titulo = r.titulo.strip()
+    if not titulo:
+        add("titulo", "Título vazio")
+    elif len(titulo) > _LIMITE_TITULO:
+        add("titulo", f"Título com mais de {_LIMITE_TITULO} caracteres ({len(titulo)})")
+    termo = _contem_termo(r.titulo, cfg.termos_proibidos_titulo)
+    if termo:
+        add("titulo", f"Título contém termo proibido: {termo}")
+
+    achado = _descricao_proibida(r.descricao)
+    if achado:
+        add("descricao", f"Descrição contém {achado} (proibido pelo Mercado Livre)")
+
+    presentes = {a.id for a in r.atributos}
+    for oid in obrigatorios:
+        if oid not in presentes:
+            add("atributos", f"Atributo obrigatório ausente: {oid}")
+
+    if produto.ean and produto.ean in eans_duplicados:
+        add("ean", "EAN repetido em outro produto do catálogo")
+
+    if r.preco.get("abaixo_do_piso"):
+        add("preco", "Preço abaixo do piso de margem")
+    if "custo_invalido" in produto.alertas:
+        add("preco", "Custo do fornecedor inválido na planilha")
+
+    if not r.imagens:
+        add("imagens", "Nenhuma imagem")
+
+    if _contem_termo(produto.nome, cfg.termos_licenciados) or \
+            _contem_termo(r.titulo, cfg.termos_licenciados):
+        add("titulo", "Possível produto licenciado", "aviso")
+
+    if "peso_invalido" in produto.alertas:
+        add("peso", "Peso inválido na planilha do fornecedor", "aviso")
+    if "dimensao_invalida" in produto.alertas:
+        add("dimensoes", "Dimensões inválidas na planilha do fornecedor", "aviso")
+    return ps
