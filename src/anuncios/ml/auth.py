@@ -60,13 +60,20 @@ class TokenStore:
         dados = self._ler()
         expira_em = datetime.fromisoformat(dados["expira_em"])
         if expira_em - self._relogio() < MARGEM_RENOVACAO:
-            dados = self._solicitar({
-                "grant_type": "refresh_token",
-                "client_id": self._client_id,
-                "client_secret": self._client_secret,
-                "refresh_token": dados["refresh_token"],
-            }, f"Renovação do token falhou: {MSG_RELOGIN}")
+            dados = self._renovar(dados)
         return dados["access_token"]
+
+    def renovar(self) -> None:
+        """Força a renovação via refresh_token, independente da expiração."""
+        self._renovar(self._ler())
+
+    def _renovar(self, dados: dict) -> dict:
+        return self._solicitar({
+            "grant_type": "refresh_token",
+            "client_id": self._client_id,
+            "client_secret": self._client_secret,
+            "refresh_token": dados["refresh_token"],
+        }, f"Renovação do token falhou: {MSG_RELOGIN}")
 
     def user_id(self) -> int:
         return int(self._ler()["user_id"])

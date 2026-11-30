@@ -90,3 +90,27 @@ def test_extrair_code():
     assert extrair_code("https://x.com/cb?code=TG-abc-123&state=xyz") == "TG-abc-123"
     with pytest.raises(ValueError):
         extrair_code("https://x.com/cb?erro=1")
+
+
+@respx.mock
+def test_renovar_forca_refresh_mesmo_com_token_valido(tmp_path):
+    rota = respx.post(URL_TOKEN).respond(json={
+        "access_token": "novo", "refresh_token": "r2", "expires_in": 21600, "user_id": 42})
+    caminho = tmp_path / "t.json"
+    _grava(caminho, AGORA + timedelta(hours=5))
+    with httpx.Client() as http:
+        s = _store(caminho, http)
+        s.renovar()
+        assert s.access_token() == "novo"
+    assert rota.call_count == 1
+    assert "grant_type=refresh_token" in rota.calls[0].request.content.decode()
+    assert json.loads(caminho.read_text())["refresh_token"] == "r2"
+
+
+@respx.mock
+def test_renovar_falha_levanta_mlautherror(tmp_path):
+    respx.post(URL_TOKEN).respond(400, json={"error": "invalid_grant"})
+    caminho = tmp_path / "t.json"
+    _grava(caminho, AGORA + timedelta(hours=5))
+    with httpx.Client() as http, pytest.raises(MLAuthError, match="Renovação do token falhou"):
+        _store(caminho, http).renovar()
