@@ -90,11 +90,31 @@ def _sem_duplicatas(problemas: list[Problema]) -> list[Problema]:
     return saida
 
 
+class JaAnunciadoNoML(Exception):
+    """O SKU já tem um anúncio (não fechado) na conta do ML, criado fora deste sistema."""
+
+
+def msg_ja_anunciado(item_id: str) -> str:
+    return (f"Este SKU já tem um anúncio seu no Mercado Livre ({item_id}), criado fora do sistema. "
+            "O sistema não cria um segundo anúncio do mesmo produto (o ML proíbe duplicados) "
+            "e não altera o anúncio antigo.")
+
+
 def gerar_rascunho(anuncio_id: int, deps: Dependencias) -> Rascunho:
     banco, ml, llm, cfg = deps.banco, deps.ml, deps.llm, deps.cfg
     anuncio = banco.anuncio(anuncio_id)
     if anuncio.status not in (Status.em_analise, Status.rascunho):
         raise ValueError(f"Anúncio {anuncio_id} em status {anuncio.status}; esperado em_analise ou rascunho")
+    try:
+        existente = ml.buscar_item_por_sku(anuncio.sku)
+    except Exception as e:
+        banco.mudar_status(anuncio_id, Status.em_analise, "falha ao gerar rascunho",
+                           erro=f"{type(e).__name__}: {e}")
+        raise
+    if existente:  # antes de gastar IA
+        msg = msg_ja_anunciado(existente)
+        banco.mudar_status(anuncio_id, Status.rejeitado, "já anunciado no ML", erro=msg)
+        raise JaAnunciadoNoML(msg)
     try:
         r = _gerar(anuncio, deps)
         banco.mudar_status(anuncio_id, Status.rascunho, "rascunho gerado",

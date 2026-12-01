@@ -166,12 +166,16 @@ Abra o arquivo `config.toml` em qualquer editor de texto. Salve e reinicie o pai
 | `em_analise` | O produto foi escolhido e a IA está montando o rascunho (ou travou e dá para marcar de novo). |
 | `rascunho` | Rascunho pronto, esperando a sua aprovação. Se a publicação foi recusada porque o custo mudou e o lucro ficou abaixo do piso (ou surgiu um alerta no catálogo), o anúncio volta para cá com o motivo. |
 | `aprovado` | Você aprovou. Está pronto para publicar. |
-| `rejeitado` | Você rejeitou. Não será publicado. Para mudar de ideia, use **Reabrir** em "Rejeitados" na aba Aprovação (volta para `em_analise`). |
+| `rejeitado` | Você rejeitou, **ou** o SKU já tem um anúncio seu no ML feito fora do sistema (veja "Anúncios antigos" abaixo). Não será publicado. Para mudar de ideia, use **Reabrir** em "Rejeitados" na aba Aprovação (volta para `em_analise`). |
 | `publicado_pausado` | Criado no Mercado Livre, ainda pausado. |
 | `aguardando_mapeamento` | Esperando você mapear na plataforma e clicar em Mapeado. |
 | `mapeado` | Você marcou como mapeado. Se a ativação falhou (inclusive por lucro abaixo do piso com o custo atual), aparece o motivo e o botão **Ativar**. |
 | `ativo` | Anúncio no ar e mapeado. |
 | `erro_publicacao` | Falha ao publicar. Veja o erro na aba Mapeamento: **Tentar de novo**, **Voltar para rascunho** (se ainda não há item no ML) ou **Descartar item no ML** (se já há item). |
+
+### Anúncios antigos com o mesmo SKU
+
+Se você já tem um anúncio no Mercado Livre (ativo ou pausado) com o SKU do fornecedor, feito à mão ou por outra ferramenta, o sistema **não cria outro anúncio desse produto e não mexe no antigo**. O ML proíbe anúncios duplicados do mesmo produto pelo mesmo vendedor. A checagem acontece logo no "Analisar", antes de gastar IA: o produto vai para `rejeitado` com o número do anúncio antigo no motivo. Anúncios antigos **finalizados** no ML não contam. Se quiser que o sistema crie um anúncio novo, finalize o antigo no ML e use **Reabrir**.
 
 ## Pendência: a plataforma capta anúncios pausados?
 

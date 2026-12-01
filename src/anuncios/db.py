@@ -11,6 +11,9 @@ from pathlib import Path
 from anuncios.catalogo.modelos import ProdutoCatalogo
 
 
+MARCA_CRIACAO = "criação solicitada ao ML"
+
+
 class Status(StrEnum):
     em_analise = "em_analise"
     rascunho = "rascunho"
@@ -175,6 +178,12 @@ class Banco:
             "INSERT INTO eventos (anuncio_id, de_status, para_status, detalhe, em) VALUES (?, ?, ?, ?, ?)",
             (id, atual.value, Status(para).value, detalhe, t))
         self._commit()
+
+    def tentou_criar(self, anuncio_id: int) -> bool:
+        """True se este sistema já pediu ao ML a criação de um item para o anúncio."""
+        r = self._con.execute("SELECT 1 FROM eventos WHERE anuncio_id=? AND detalhe=? LIMIT 1",
+                              (anuncio_id, MARCA_CRIACAO)).fetchone()
+        return r is not None
 
     def eventos_recentes(self, limite: int = 50) -> list[dict]:
         rs = self._con.execute(

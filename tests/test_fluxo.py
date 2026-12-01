@@ -9,7 +9,7 @@ from anuncios.config import Config
 from anuncios.db import Status
 from anuncios.fluxo import (
     TransicaoInvalida, aprovar, ativar, descartar_item, marcar_mapeado, montar_payload, publicar,
-    reabrir, rejeitar, voltar_para_rascunho)
+    MARCA_CRIACAO, reabrir, rejeitar, voltar_para_rascunho)
 from anuncios.ml.cliente import MLErro
 
 
@@ -267,6 +267,7 @@ def test_retry_sem_id_adota_item_por_sku_e_pula_criar(banco):
     ml = MLFalso(achado_por_sku="MLB555")
     aid, deps = aprovado(banco, ml)
     banco.mudar_status(aid, Status.erro_publicacao, erro="MLErro: x")
+    banco.mudar_status(aid, Status.erro_publicacao, MARCA_CRIACAO)  # houve tentativa de criar
     publicar(aid, deps)
     a = banco.anuncio(aid)
     assert "criar_item" not in ml.chamadas
@@ -374,6 +375,7 @@ def test_adotar_item_ativo_por_sku_pausa(banco):
     ml = MLFalso(achado_por_sku="MLB555", status_atual="active")
     aid, deps = aprovado(banco, ml)
     banco.mudar_status(aid, Status.erro_publicacao, erro="x")
+    banco.mudar_status(aid, Status.erro_publicacao, MARCA_CRIACAO)  # houve tentativa de criar
     publicar(aid, deps)
     assert ("mudar_status_item", "MLB555", "paused") in ml.chamadas
     assert banco.anuncio(aid).status == Status.aguardando_mapeamento
@@ -480,13 +482,25 @@ def test_publicar_com_item_existente_e_margem_ruim_fica_em_erro_pausado(banco):
     assert ml.chamadas.count("criar_item") == 1
 
 
-def test_publicar_de_aprovado_adota_item_achado_pelo_sku(banco):
+def test_publicar_nao_adota_anuncio_antigo_criado_fora_do_sistema(banco):
+    ml = MLFalso(achado_por_sku="MLB555", status_atual="active")
+    aid, deps = aprovado(banco, ml)
+    with pytest.raises(TransicaoInvalida, match="MLB555"):
+        publicar(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rejeitado and a.ml_item_id is None and "MLB555" in a.erro
+    assert "criar_item" not in ml.chamadas
+    assert not any(c[0] in ("mudar_status_item", "descricao") for c in ml.chamadas if isinstance(c, tuple))
+    assert ml.status_atual == "active"  # o anúncio antigo não é tocado
+
+
+def test_retry_sem_tentativa_de_criacao_nao_adota(banco):
     ml = MLFalso(achado_por_sku="MLB555")
     aid, deps = aprovado(banco, ml)
-    publicar(aid, deps)
-    a = banco.anuncio(aid)
-    assert "criar_item" not in ml.chamadas
-    assert a.ml_item_id == "MLB555" and a.status == Status.aguardando_mapeamento
+    banco.mudar_status(aid, Status.erro_publicacao, erro="MLErro: x")  # erro antes de criar
+    with pytest.raises(TransicaoInvalida):
+        publicar(aid, deps)
+    assert banco.anuncio(aid).status == Status.rejeitado
 
 
 def test_publicar_de_aprovado_busca_sku_antes_de_criar(banco):

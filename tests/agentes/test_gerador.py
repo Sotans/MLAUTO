@@ -5,7 +5,7 @@ from PIL import Image
 
 from anuncios.agentes.esquemas import (
     AtributoValor, Copy, EscolhaCategoria, FichaTecnica, Problema, Revisao, SelecaoImagens)
-from anuncios.agentes.gerador import Dependencias, gerar_rascunho
+from anuncios.agentes.gerador import Dependencias, JaAnunciadoNoML, gerar_rascunho
 from anuncios.agentes.llm import LLMFalso
 from anuncios.catalogo.modelos import ProdutoCatalogo
 from anuncios.config import Config
@@ -24,9 +24,13 @@ def produto(**kw):
 
 
 class MLFalso:
-    def __init__(self, erro=None):
+    def __init__(self, erro=None, existente=None):
         self.erro = erro
+        self.existente = existente
         self.frete_args = []
+
+    def buscar_item_por_sku(self, sku):
+        return self.existente
 
     def prever_categoria(self, texto):
         if self.erro:
@@ -197,3 +201,13 @@ def test_status_invalido_nao_gera(tmp_path, banco):
     banco.mudar_status(aid, Status.aprovado)
     with pytest.raises(ValueError):
         gerar_rascunho(aid, deps)
+
+
+def test_sku_ja_anunciado_no_ml_rejeita_sem_gastar_ia(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco, ml=MLFalso(existente="MLB900"))
+    with pytest.raises(JaAnunciadoNoML, match="MLB900"):
+        gerar_rascunho(aid, deps)
+    a = banco.anuncio(aid)
+    assert a.status == Status.rejeitado
+    assert "MLB900" in a.erro
+    assert deps.llm.chamadas == []

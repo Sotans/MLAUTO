@@ -3,8 +3,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from anuncios.agentes.esquemas import Problema, Rascunho, preco_para_dict
-from anuncios.agentes.gerador import Dependencias, com_atributos_fixos, frete_fn_para
-from anuncios.db import Anuncio, Status
+from anuncios.agentes.gerador import (
+    Dependencias, com_atributos_fixos, frete_fn_para, msg_ja_anunciado)
+from anuncios.db import MARCA_CRIACAO, Anuncio, Status  # noqa: F401 (MARCA_CRIACAO reexportado)
 from anuncios.preco import avaliar_preco
 from anuncios.regras import problemas_do_produto, validar
 
@@ -240,6 +241,11 @@ def publicar(anuncio_id: int, deps: Dependencias) -> None:
         except Exception as e:
             banco.mudar_status(anuncio_id, Status.erro_publicacao, erro=_erro(e))
             return
+        if achado and not banco.tentou_criar(anuncio_id):
+            # anúncio antigo, criado fora do sistema: nunca adotar nem alterar
+            msg = msg_ja_anunciado(achado)
+            banco.mudar_status(anuncio_id, Status.rejeitado, "já anunciado no ML", erro=msg)
+            raise TransicaoInvalida(msg)
         if achado:
             item_id = achado
             banco.mudar_status(anuncio_id, Status.publicado_pausado,
@@ -255,6 +261,7 @@ def publicar(anuncio_id: int, deps: Dependencias) -> None:
         _recusar_por_margem(deps, a, item_id, bloqueios)
 
     if not item_id:
+        banco.mudar_status(anuncio_id, banco.anuncio(anuncio_id).status, MARCA_CRIACAO)
         try:
             resp = deps.ml.criar_item(montar_payload(r, _imagens_ml(r, deps)))
             item_id = resp["id"]
