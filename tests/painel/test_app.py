@@ -132,7 +132,7 @@ def test_status_mostra_contagem(deps):
     aguardando(deps)
     at = abrir(deps)
     assert not at.exception
-    assert any(m.label == "aguardando_mapeamento" and m.value == "1" for m in at.metric)
+    assert any(m.label == "Aguardando mapeamento" and m.value == "1" for m in at.metric)
 
 
 def test_aprovar_liberando_bloqueio_do_revisor(deps):

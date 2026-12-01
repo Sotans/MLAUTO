@@ -11,6 +11,8 @@ from anuncios.catalogo.importador import PlanilhaInvalida
 from anuncios.catalogo.sincronizar import sincronizar
 from anuncios.db import Status
 from anuncios.imagens import skus_sem_fotos
+from anuncios.painel.estilo import (
+    alertas_relevantes, barra_preco_html, nome_status, nomes_alertas, reais)
 
 _EXTENSOES = {".xlsx", ".csv"}
 
@@ -65,7 +67,7 @@ def _importar(deps: Dependencias) -> None:
         st.info(f"Nenhuma planilha .xlsx ou .csv em {deps.cfg.caminhos.entrada}/. "
                 "Salve o arquivo do fornecedor nessa pasta.")
         return
-    escolhido = st.selectbox("Planilha", arquivos, format_func=lambda p: p.name, key="planilha")
+    escolhido = st.selectbox("Planilha do fornecedor", arquivos, format_func=lambda p: p.name, key="planilha")
     if st.button("Importar planilha"):
         try:
             st.session_state["relatorio"] = sincronizar(deps.banco, escolhido)
@@ -109,23 +111,26 @@ def aba_catalogo(deps: Dependencias) -> None:
         return
     anuncios = {a.sku: a for a in deps.banco.anuncios()}
     c1, c2, c3 = st.columns(3)
-    cats = c1.multiselect("Categoria do fornecedor", sorted({p.categoria_fornecedor for p in produtos}))
-    forns = c2.multiselect("Fornecedor", sorted({p.fornecedor for p in produtos}))
+    cats = c1.multiselect("Categoria do fornecedor", sorted({p.categoria_fornecedor for p in produtos}),
+                          placeholder="Todas")
+    forns = c2.multiselect("Fornecedor", sorted({p.fornecedor for p in produtos}), placeholder="Todos")
     so_alertas = c3.checkbox("Somente com alertas")
     filtrados = [p for p in produtos
                  if (not cats or p.categoria_fornecedor in cats) and (not forns or p.fornecedor in forns)
-                 and (not so_alertas or p.alertas)]
+                 and (not so_alertas or alertas_relevantes(p.alertas))]
     st.dataframe([{
         "SKU": p.sku, "Produto": p.nome, "Categoria": p.categoria_fornecedor, "Fornecedor": p.fornecedor,
-        "Custo": float(p.custo), "Alertas": ", ".join(p.alertas),
-        "Anúncio": anuncios[p.sku].status.value if p.sku in anuncios else "",
-    } for p in filtrados], hide_index=True, width="stretch")
+        "Custo": float(p.custo), "Alertas": nomes_alertas(p.alertas),
+        "Anúncio": nome_status(anuncios[p.sku].status) if p.sku in anuncios else "",
+    } for p in filtrados], hide_index=True, width="stretch",
+        column_config={"Custo": st.column_config.NumberColumn("Custo", format="R$ %.2f")})
+    st.caption(f"{len(filtrados)} de {len(produtos)} produtos disponíveis")
     # só quem ainda não tem anúncio, ou ficou parado em análise por falha, pode ser analisado
     nomes = {p.sku: p.nome for p in produtos}
     candidatos = [p.sku for p in filtrados
                   if p.sku not in anuncios or anuncios[p.sku].status == Status.em_analise]
     selecao = st.multiselect(f"Produtos para analisar (até {deps.cfg.tamanho_lote} por vez)",
-                             candidatos, key="selecao",
+                             candidatos, key="selecao", placeholder="Escolha os produtos",
                              format_func=lambda s: f"{s} - {nomes.get(s, '')}"[:90])
     if st.button("Analisar", disabled=not selecao):
         _analisar(deps, selecao, {s: a.id for s, a in anuncios.items() if a.status == Status.em_analise})
@@ -148,25 +153,24 @@ def aba_fotos(deps: Dependencias) -> None:
 # ---------------------------------------------------------------- Aprovação
 
 def _fotos(imagens: list[str]) -> None:
-    ok = [i for i in imagens[:6] if i.startswith(("http://", "https://")) or Path(i).is_file()]
-    if ok:
-        st.image(ok, width=110)
-    else:
-        st.caption("Sem fotos para mostrar.")
-
-
-def _composicao(preco: dict) -> None:
-    cols = st.columns(5)
-    for col, (rotulo, chave) in zip(cols, [("Custo", "custo"), ("Comissão", "comissao"), ("Frete", "frete"),
-                                           ("Imposto", "imposto"), ("Lucro", "lucro")]):
-        col.metric(rotulo, f"R$ {Decimal(str(preco.get(chave, '0'))):.2f}")
+    ok = [i for i in imagens[:7] if i.startswith(("http://", "https://")) or Path(i).is_file()]
+    if not ok:
+        st.caption("Sem fotos para mostrar. Baixe o .zip na aba Fotos pendentes.")
+        return
+    st.image(ok[0], width="stretch", caption="Foto principal")
+    if len(ok) > 1:
+        st.image(ok[1:], width=72)
 
 
 _ORIGEM = {"revisor": " [revisor IA]", "gerador": " [IA]"}
 
 
 def _problemas(r: Rascunho) -> None:
-    for p in r.problemas:
+    bloqueios = [p for p in r.problemas if p.severidade == "bloqueia"]
+    avisos = [p for p in r.problemas if p.severidade != "bloqueia"]
+    if not r.problemas:
+        st.success("Nenhum problema encontrado pelas regras e pelo revisor.")
+    for p in bloqueios + avisos:
         texto = f"{p.campo}: {p.mensagem}{_ORIGEM.get(p.origem, '')}"
         (st.error if p.severidade == "bloqueia" else st.warning)(texto)
 
@@ -174,25 +178,31 @@ def _problemas(r: Rascunho) -> None:
 def _cartao(deps: Dependencias, a) -> None:
     r = Rascunho.model_validate(a.rascunho)
     produto = deps.banco.produto(a.sku)
-    with st.expander(f"{a.sku} - {r.titulo}", expanded=True):
+    with st.expander(f"{r.titulo}  ({a.sku})", expanded=True):
         if a.erro:
             st.error(a.erro)
-        _fotos(r.imagens)
-        titulo = st.text_input("Título", r.titulo, key=f"titulo_{a.id}")
-        descricao = st.text_area("Descrição", r.descricao, key=f"descricao_{a.id}", height=140)
-        try:
-            atual = float(Decimal(str(r.preco["preco"])))
-        except Exception:  # noqa: BLE001
-            atual = 0.0
-        preco = st.number_input("Preço (R$)", min_value=0.0, value=atual, step=0.10, format="%.2f",
-                                key=f"preco_{a.id}")
-        _composicao(r.preco)
-        if r.preco.get("abaixo_do_piso"):
-            st.error("Preço abaixo do piso de margem")
-        if produto is not None:
-            st.caption(f"Custo do fornecedor: R$ {produto.custo:.2f}")
+        col_foto, col_dados = st.columns([1, 2], gap="large")
+        with col_foto:
+            _fotos(r.imagens)
+        with col_dados:
+            titulo = st.text_input("Título (até 60 caracteres)", r.titulo,
+                                   key=f"titulo_{a.id}")
+            descricao = st.text_area("Descrição", r.descricao, key=f"descricao_{a.id}", height=140)
+            try:
+                atual = float(Decimal(str(r.preco["preco"])))
+            except Exception:  # noqa: BLE001
+                atual = 0.0
+            preco = st.number_input("Preço de venda (R$)", min_value=0.0, value=atual, step=0.10,
+                                    format="%.2f", key=f"preco_{a.id}",
+                                    help="Ao aprovar, a margem é recalculada com o custo atual do fornecedor.")
+            st.markdown(barra_preco_html(r.preco), unsafe_allow_html=True)
+            if r.preco.get("abaixo_do_piso"):
+                st.error("Preço abaixo do piso de margem")
+            if produto is not None:
+                st.caption(f"Custo atual do fornecedor: {reais(produto.custo)}")
+        st.markdown("##### Conferência")
         _problemas(r)
-        motivo = st.text_input("Motivo da rejeição", key=f"motivo_{a.id}")
+        motivo = st.text_input("Motivo da rejeição (opcional)", key=f"motivo_{a.id}")
         b1, b2, b3 = st.columns(3)
         liberar = b1.checkbox("Ignorar bloqueios do revisor (IA)", key=f"liberar_{a.id}",
                               help="Só os apontados pela IA; as regras fixas continuam bloqueando.")
@@ -263,7 +273,7 @@ def aba_mapeamento(deps: Dependencias) -> None:
     for a in aguardando:
         c1, c2, c3 = st.columns([4, 2, 1])
         c1.markdown(f"**{_titulo(a)}**  \nItem ML: `{a.ml_item_id}`")
-        c2.code(a.sku)
+        c2.code(a.sku, language=None)
         if c3.button("Mapeado", key=f"mapeado_{a.id}"):
             if executar(fluxo.marcar_mapeado, a.id, deps):
                 novo = deps.banco.anuncio(a.id)
@@ -273,7 +283,10 @@ def aba_mapeamento(deps: Dependencias) -> None:
                     avisar("warning", f"{a.sku} mapeado, mas não ativado: {novo.erro}")
             st.rerun()
     st.subheader("Mapeados, ainda não ativos")
-    for a in deps.banco.anuncios(Status.mapeado):
+    mapeados = deps.banco.anuncios(Status.mapeado)
+    if not mapeados:
+        st.caption("Nenhum anúncio mapeado esperando ativação.")
+    for a in mapeados:
         c1, c2 = st.columns([5, 1])
         c1.markdown(f"**{_titulo(a)}** (`{a.sku}`, `{a.ml_item_id}`)")
         if a.erro:
@@ -283,7 +296,10 @@ def aba_mapeamento(deps: Dependencias) -> None:
                 avisar("success", f"{a.sku} ativado.")
             st.rerun()
     st.subheader("Erros de publicação")
-    for a in deps.banco.anuncios(Status.erro_publicacao):
+    com_erro = deps.banco.anuncios(Status.erro_publicacao)
+    if not com_erro:
+        st.caption("Nenhum erro de publicação.")
+    for a in com_erro:
         c1, c2 = st.columns([5, 1])
         c1.markdown(f"**{_titulo(a)}** (`{a.sku}`" + (f", `{a.ml_item_id}`" if a.ml_item_id else "") + ")")
         c1.error(a.erro or "Erro desconhecido")
@@ -315,15 +331,15 @@ def aba_status(deps: Dependencias) -> None:
         custo_total += float((a.rascunho or {}).get("custo_llm_usd") or 0.0)
     cols = st.columns(3)
     for i, (s, n) in enumerate(contagem.items()):
-        cols[i % 3].metric(s.value, str(n))
+        cols[i % 3].metric(nome_status(s), str(n))
     c1, c2 = st.columns(2)
-    c1.metric("Custo de LLM nesta sessão (US$)", f"{getattr(deps.llm, 'custo_usd', 0.0):.4f}")
-    c2.metric("Custo de LLM nos rascunhos atuais (US$)", f"{custo_total:.4f}")
+    c1.metric("Gasto com IA nesta sessão (US$)", f"{getattr(deps.llm, 'custo_usd', 0.0):.4f}")
+    c2.metric("Gasto com IA nos rascunhos atuais (US$)", f"{custo_total:.4f}")
     st.subheader("Últimos eventos")
     eventos = deps.banco.eventos_recentes(50)
     if eventos:
         st.dataframe([{"Quando": e["em"][:19].replace("T", " "), "SKU": e["sku"],
-                       "De": e["de_status"] or "", "Para": e["para_status"], "Detalhe": e["detalhe"]}
+                       "De": nome_status(e["de_status"]) if e["de_status"] else "", "Para": nome_status(e["para_status"]), "Detalhe": e["detalhe"]}
                       for e in eventos], hide_index=True, width="stretch")
     else:
         st.info("Nenhum evento ainda.")
