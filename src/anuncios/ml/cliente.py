@@ -87,6 +87,14 @@ class MLClient:
             if (a.get("tags") or {}).get("required") or (a.get("tags") or {}).get("catalog_required")
         ]
 
+    def itens(self, ids: list[str]) -> list[dict]:
+        """Anúncios completos (com atributos e seller_id) de até 20 ids; ignora os não encontrados."""
+        ids = [i for i in ids if i][:20]
+        if not ids:
+            return []
+        resp = self._request("GET", "/items", params={"ids": ",".join(ids)})
+        return [r["body"] for r in self._json(resp) if r.get("code") == 200 and isinstance(r.get("body"), dict)]
+
     def buscar_concorrentes(self, texto: str, limite: int = 20) -> list[dict]:
         try:
             resp = self._request("GET", "/sites/MLB/search", params={"q": texto, "limit": limite})

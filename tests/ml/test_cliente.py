@@ -289,3 +289,25 @@ def test_mudar_status_item_closed(ml):
     rota = respx.put(f"{BASE}/items/MLB7").respond(json={})
     ml.mudar_status_item("MLB7", "closed")
     assert json.loads(rota.calls[0].request.content) == {"status": "closed"}
+
+
+@respx.mock
+def test_itens_multiget_devolve_so_os_encontrados(ml):
+    rota = respx.get(f"{BASE}/items").respond(json=[
+        {"code": 200, "body": {"id": "MLB1", "seller_id": 10, "attributes": []}},
+        {"code": 404, "body": {"message": "not found"}},
+    ])
+    assert ml.itens(["MLB1", "MLB2"]) == [{"id": "MLB1", "seller_id": 10, "attributes": []}]
+    assert rota.calls.last.request.url.params["ids"] == "MLB1,MLB2"
+
+
+@respx.mock
+def test_itens_lista_vazia_nao_chama_api(ml):
+    assert ml.itens([]) == []
+
+
+@respx.mock
+def test_itens_limita_a_vinte(ml):
+    rota = respx.get(f"{BASE}/items").respond(json=[])
+    ml.itens([f"MLB{i}" for i in range(30)])
+    assert len(rota.calls.last.request.url.params["ids"].split(",")) == 20
