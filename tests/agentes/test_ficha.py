@@ -22,9 +22,10 @@ def test_ignora_valores_vazios_e_atributos_internos():
     assert consenso_mesmo_ean(itens) == []
 
 
-def test_valor_mais_informado_vence_empate_pelo_primeiro():
-    itens = [item(1, MATERIAL="Vidro"), item(2, MATERIAL="vidro"), item(3, MATERIAL="Inox"), item(4, MATERIAL="Inox")]
-    assert consenso_mesmo_ean(itens) == [{"id": "MATERIAL", "nome": "Material", "valor": "Vidro", "vendedores": 2}]
+def test_valor_mais_informado_vence():
+    itens = [item(1, MATERIAL="Vidro"), item(2, MATERIAL="vidro"), item(3, MATERIAL="Vidro"),
+             item(4, MATERIAL="Inox"), item(5, MATERIAL="Inox")]
+    assert consenso_mesmo_ean(itens) == [{"id": "MATERIAL", "nome": "Material", "valor": "Vidro", "vendedores": 3}]
 
 
 def test_sem_itens():
@@ -98,10 +99,67 @@ def test_precedencia_quando_id_repete():
 
 def test_atributo_fora_da_categoria_descartado_e_fixos_sem_aviso():
     ok, avisos = conferir([av("XYZ", "1"), av("SELLER_SKU", "A"), av("MATERIAL", "Vidro")])
-    assert ok == [av("MATERIAL", "Vidro")] and len(avisos) == 1 and "XYZ" in avisos[0]
+    assert ok == [av("MATERIAL", "Vidro", "fornecedor")] and len(avisos) == 1 and "XYZ" in avisos[0]
 
 
 def test_motivo_sem_gtin():
     m = motivo_sem_gtin(CATEGORIA)
     assert m.id == "EMPTY_GTIN_REASON" and m.value_name == "O produto não tem código cadastrado"
     assert motivo_sem_gtin([]) is None
+
+
+# ---------------------------------------------------------------- correções da revisão
+
+CAT2 = CATEGORIA + [
+    {"id": "BODY_MATERIAL", "name": "Material do corpo", "value_type": "string"},
+    {"id": "PLATFORM", "name": "Plataforma", "value_type": "string"},
+    {"id": "BATTERIES_QTY", "name": "Quantidade de pilhas", "value_type": "number"},
+    {"id": "MAIN_COLOR", "name": "Cor principal", "value_type": "string"},
+    {"id": "SHAPE", "name": "Formato", "value_type": "string"},
+    {"id": "UNITS_PER_PACK", "name": "Unidades por kit", "value_type": "number"},
+    {"id": "IS_KIT", "name": "É kit", "value_type": "boolean",
+     "values": [{"id": "242085", "name": "Sim"}, {"id": "242084", "name": "Não"}]},
+]
+
+
+def test_foto_nao_aceita_nomes_que_so_contem_as_letras():
+    attrs = [av("BODY_MATERIAL", "Vidro", "foto"), av("PLATFORM", "PC", "foto"), av("BATTERIES_QTY", "2", "foto")]
+    ok, avisos = conferir_atributos(attrs, CAT2, [])
+    assert ok == [] and len(avisos) == 3
+
+
+def test_foto_aceita_cor_formato_e_quantidade_de_pecas_unidades():
+    attrs = [av("MAIN_COLOR", "Preto", "foto"), av("SHAPE", "Redondo", "foto"),
+             av("PIECES_NUMBER", "4", "foto"), av("UNITS_PER_PACK", "2", "foto")]
+    ok, _ = conferir_atributos(attrs, CAT2, [])
+    assert [a.id for a in ok] == ["MAIN_COLOR", "SHAPE", "PIECES_NUMBER", "UNITS_PER_PACK"]
+
+
+def test_ia_nao_pode_declarar_origem_planilha_nem_nome():
+    attrs = [AtributoValor(id="VOLTAGE", value_name="110V", origem="planilha", nome="Nome inventado")]
+    ok, avisos = conferir_atributos(attrs, CAT2, CONSENSO)
+    assert ok == [AtributoValor(id="VOLTAGE", value_name="110V", origem="fornecedor", nome=None)]
+
+
+def test_ia_nao_preenche_motivo_sem_gtin():
+    ok, avisos = conferir_atributos([av("EMPTY_GTIN_REASON", "O produto é um kit")], CAT2, [])
+    assert ok == [] and avisos == []
+
+
+def test_empate_no_topo_nao_e_consenso():
+    itens = [item(1, COLOR="Preto"), item(2, COLOR="Preto"), item(3, COLOR="Branco"), item(4, COLOR="Branco")]
+    assert consenso_mesmo_ean(itens) == []
+
+
+def test_booleano_usa_valores_do_ml():
+    ok, _ = conferir_atributos([av("IS_KIT", "sim")], CAT2, [])
+    assert ok[0].value_name == "Sim"
+    ok, avisos = conferir_atributos([av("IS_KIT", "yes")], CAT2, [])
+    assert ok == [] and avisos
+
+
+def test_numero_com_unidade_milhar_e_virgula():
+    ok, _ = conferir_atributos([av("CAPACITY", "1.000 mL")], CAT2, [])
+    assert ok[0].value_name == "1000 mL"
+    ok, _ = conferir_atributos([av("CAPACITY", "1,5 L")], CAT2, [])
+    assert ok[0].value_name == "1.5 L"

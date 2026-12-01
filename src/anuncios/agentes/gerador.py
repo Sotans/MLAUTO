@@ -42,7 +42,7 @@ def _com_nomes(attrs: list[AtributoValor], atributos_categoria: list[dict],
     nomes = {a.get("id"): a.get("name") for a in atributos_categoria}
     vendedores = {c["id"]: c["vendedores"] for c in consenso}
     return [a.model_copy(update={
-        "nome": a.nome or nomes.get(a.id),
+        "nome": nomes.get(a.id) or a.nome,
         "vendedores": vendedores.get(a.id) if a.origem == "mesmo_ean" else None}) for a in attrs]
 
 

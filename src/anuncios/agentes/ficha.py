@@ -33,7 +33,9 @@ def consenso_mesmo_ean(itens: list[dict], minimo: int = 2) -> list[dict]:
     saida = []
     for aid, por_valor in vendedores.items():
         contagem = Counter({k: len(s) for k, s in por_valor.items()})
-        k, n = max(contagem.items(), key=lambda kv: kv[1])  # empate: o primeiro visto (dict mantém ordem)
+        (k, n), *resto = contagem.most_common()
+        if resto and resto[0][1] == n:
+            continue  # dois valores empatados no topo: não há consenso
         if n >= minimo:
             saida.append({"id": aid, "nome": nomes[aid], "valor": grafia[(aid, k)], "vendedores": n})
     return saida
@@ -41,10 +43,15 @@ def consenso_mesmo_ean(itens: list[dict], minimo: int = 2) -> list[dict]:
 
 # ---------------------------------------------------------------- entrada e conferência da IA
 
-_FIXOS = {"SELLER_SKU", "GTIN", "BRAND"}  # o sistema define a partir da planilha
-_VISUAIS = ("cor", "formato", "forma", "quantidade", "unidades", "pecas")
-_PRECEDENCIA = {"fornecedor": 0, None: 0, "planilha": 0, "mesmo_ean": 1, "foto": 2}
-_RE_NUMERO_UNIDADE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([^\d\s].*?)\s*$")
+# o sistema define estes a partir da planilha; o que a IA devolver para eles é ignorado
+_DO_SISTEMA = {"SELLER_SKU", "GTIN", "EMPTY_GTIN_REASON"}
+# atributos que podem vir da foto: ids conhecidos do ML ou nomes com estas palavras inteiras
+_IDS_VISUAIS = {"COLOR", "MAIN_COLOR", "SECONDARY_COLOR", "SHAPE", "PIECES_NUMBER", "UNITS_PER_PACK"}
+_RE_NOME_VISUAL = re.compile(
+    r"\b(?:cor|cores|formato)\b|\bquantidade de (?:pecas|unidades)\b|\b(?:pecas|unidades)\b")
+_ORIGENS_DA_IA = {"fornecedor", "foto", "mesmo_ean"}
+_PRECEDENCIA = {"fornecedor": 0, "mesmo_ean": 1, "foto": 2}
+_RE_NUMERO_UNIDADE = re.compile(r"^\s*(\d+(?:[.,]\d+)*)\s*([^\d\s].*?)\s*$")
 
 
 def resumo_atributos(atributos: list[dict]) -> list[dict]:
@@ -62,9 +69,17 @@ def resumo_atributos(atributos: list[dict]) -> list[dict]:
     return saida
 
 
-def _eh_visual(nome: str) -> bool:
-    n = normalizar(nome).replace("ç", "c")
-    return any(p in n for p in _VISUAIS)
+def _eh_visual(aid: str, nome: str) -> bool:
+    d = unicodedata.normalize("NFKD", nome or "")
+    n = "".join(c for c in d if not unicodedata.combining(c)).casefold()
+    return aid in _IDS_VISUAIS or bool(_RE_NOME_VISUAL.search(n))
+
+
+def _numero(texto: str) -> str:
+    """\"1.000\" -> \"1000\" (milhar), \"1,5\" -> \"1.5\" (decimal)."""
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", texto):
+        return texto.replace(".", "")
+    return texto.replace(",", ".")
 
 
 def conferir_atributos(attrs: list[AtributoValor], atributos_categoria: list[dict],
@@ -73,13 +88,16 @@ def conferir_atributos(attrs: list[AtributoValor], atributos_categoria: list[dic
     defs = {a.get("id"): a for a in atributos_categoria}
     por_consenso = {c["id"]: normalizar(c["valor"]) for c in consenso}
     escolhidos: dict[str, AtributoValor] = {}
+    # a IA só declara fornecedor, foto ou mesmo_ean; nome é sempre o da categoria (preenchido depois)
+    attrs = [a.model_copy(update={"origem": a.origem if a.origem in _ORIGENS_DA_IA else "fornecedor",
+                                  "nome": None, "vendedores": None}) for a in attrs]
     for a in attrs:  # um valor por atributo, pela fonte de maior precedência
         atual = escolhidos.get(a.id)
         if atual is None or _PRECEDENCIA.get(a.origem, 0) < _PRECEDENCIA.get(atual.origem, 0):
             escolhidos[a.id] = a
     aceitos, avisos = [], []
     for a in escolhidos.values():
-        if a.id in _FIXOS and a.id not in defs or a.id in ("SELLER_SKU", "GTIN"):
+        if a.id in _DO_SISTEMA:
             continue
         d = defs.get(a.id)
         if d is None:
@@ -89,11 +107,11 @@ def conferir_atributos(attrs: list[AtributoValor], atributos_categoria: list[dic
         if a.origem == "mesmo_ean" and por_consenso.get(a.id) != normalizar(valor):
             avisos.append(f"{nome}: \"{valor}\" não bate com o consenso dos anúncios com o mesmo EAN; descartado")
             continue
-        if a.origem == "foto" and not _eh_visual(nome):
+        if a.origem == "foto" and not _eh_visual(a.id, nome):
             avisos.append(f"{nome}: só cor, formato e quantidade podem vir da foto; descartado")
             continue
         tipo = d.get("value_type")
-        if tipo == "list":
+        if tipo == "list" or (tipo == "boolean" and d.get("values")):
             certo = next((v.get("name") for v in d.get("values") or []
                           if normalizar(v.get("name") or "") == normalizar(valor)), None)
             if certo is None:
@@ -108,7 +126,7 @@ def conferir_atributos(attrs: list[AtributoValor], atributos_categoria: list[dic
             if not m or (unidades and unidade is None):
                 avisos.append(f"{nome}: \"{valor}\" fora do formato número e unidade aceita; descartado")
                 continue
-            valor = f"{m.group(1)} {unidade or m.group(2)}"
+            valor = f"{_numero(m.group(1))} {unidade or m.group(2)}"
         aceitos.append(a.model_copy(update={"value_name": valor}))
     return aceitos, avisos
 

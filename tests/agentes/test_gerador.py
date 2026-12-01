@@ -637,3 +637,10 @@ def test_rascunho_guarda_nome_e_vendedores_do_atributo(tmp_path, banco):
     assert sku.origem == "planilha"
     marca = next(a for a in r.atributos if a.id == "BRAND")
     assert marca.nome == "Marca"
+
+
+def test_nome_do_atributo_sempre_vem_da_categoria(tmp_path, banco):
+    resp = respostas(ficha=FichaTecnica(atributos=[AtributoValor(id="BRAND", value_name="Acme", nome="Inventado")]))
+    aid, deps = montar(tmp_path, banco, resp=resp)
+    r = gerar_rascunho(aid, deps)
+    assert next(a for a in r.atributos if a.id == "BRAND").nome == "Marca"
