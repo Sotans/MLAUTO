@@ -120,3 +120,11 @@ def test_problemas_titulo():
     assert problemas_titulo("", cfg) == ["Título vazio"]
     assert problemas_titulo("x" * 61, cfg) == ["Título com mais de 60 caracteres (61)"]
     assert problemas_titulo("Tenda PROMOÇÃO", cfg) == ["Título contém termo proibido: promoção"]
+
+
+def test_descricao_vazia_bloqueia():
+    assert ("descricao", "bloqueia") in msgs(run(rascunho(descricao="   ")))
+
+
+def test_descricao_com_garantia_gera_aviso():
+    assert ("descricao", "aviso") in msgs(run(rascunho(descricao="Tenda resistente. Garantia de 90 dias.")))

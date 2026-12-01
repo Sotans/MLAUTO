@@ -51,6 +51,14 @@ def problemas_titulo(titulo: str, cfg: Config) -> list[str]:
     return ps
 
 
+def problemas_descricao(descricao: str) -> list[str]:
+    """Regras fixas da descrição que bloqueiam a aprovação."""
+    if not descricao.strip():
+        return ["Descrição vazia"]
+    achado = _descricao_proibida(descricao)
+    return [f"Descrição contém {achado} (proibido pelo Mercado Livre)"] if achado else []
+
+
 def problemas_do_produto(produto: ProdutoCatalogo, eans_duplicados: set[str]) -> list[Problema]:
     """Alertas do catálogo que sempre bloqueiam (conferidos na aprovação, publicação e ativação)."""
     ps: list[Problema] = []
@@ -76,9 +84,10 @@ def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
     for msg in problemas_titulo(r.titulo, cfg):
         add("titulo", msg)
 
-    achado = _descricao_proibida(r.descricao)
-    if achado:
-        add("descricao", f"Descrição contém {achado} (proibido pelo Mercado Livre)")
+    for msg in problemas_descricao(r.descricao):
+        add("descricao", msg)
+    if "garantia" in _norm(r.descricao):
+        add("descricao", "Descrição menciona garantia, que a loja não oferece", "aviso")
 
     presentes = {a.id for a in r.atributos}
     for oid in obrigatorios:

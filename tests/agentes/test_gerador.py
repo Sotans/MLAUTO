@@ -463,3 +463,38 @@ def test_sem_foto_branca_e_aviso_em_destaque(tmp_path, banco):
 def test_prompt_imagens_avisa_da_troca_automatica():
     from anuncios.agentes.prompts import SISTEMA_IMAGENS
     assert "o sistema coloca em primeiro" in SISTEMA_IMAGENS
+
+
+# ---------------------------------------------------------------- descrição no padrão WeDrop
+
+def test_descricao_quase_igual_a_da_wedrop_gera_aviso(tmp_path, banco):
+    from anuncios.wedrop.coletor import ConteudoFornecedor
+    original = "Tenda de camping para quatro pessoas, com lona resistente e montagem rápida."
+    aid, deps = montar(tmp_path, banco, resp=respostas(copy=Copy(
+        titulo="Tenda de Camping Acme 4 Pessoas", descricao=original + "")))
+    banco.salvar_conteudo(ConteudoFornecedor("S1", original, {}))
+    r = gerar_rascunho(aid, deps)
+    assert any(p.campo == "descricao" and "parecida" in p.mensagem for p in r.problemas)
+
+
+def test_descricao_reescrita_nao_gera_aviso_de_semelhanca(tmp_path, banco):
+    from anuncios.wedrop.coletor import ConteudoFornecedor
+    banco.salvar_conteudo(ConteudoFornecedor("S1", "Lona resistente e montagem em minutos, ideal para acampar.", {}))
+    aid, deps = montar(tmp_path, banco)
+    r = gerar_rascunho(aid, deps)
+    assert not any("parecida" in p.mensagem for p in r.problemas)
+
+
+def test_nova_tentativa_do_titulo_mantem_descricao_boa(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    deps.llm = LLMSequencia({**respostas(), "copy": [
+        Copy(titulo="x" * 70, descricao="Descrição boa da primeira vez."),
+        Copy(titulo="Tenda de Camping Acme 4 Pessoas", descricao="Outra descrição.")]})
+    r = gerar_rascunho(aid, deps)
+    assert r.titulo == "Tenda de Camping Acme 4 Pessoas" and r.descricao == "Descrição boa da primeira vez."
+
+
+def test_prompt_descricao_padrao_wedrop_sem_garantia():
+    from anuncios.agentes.prompts import SISTEMA_COPY
+    for trecho in ("mesma ordem de ideias", "Não mencione garantia", "palavras_chave"):
+        assert trecho in SISTEMA_COPY

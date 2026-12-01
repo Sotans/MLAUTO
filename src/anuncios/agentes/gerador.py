@@ -1,5 +1,7 @@
 """Orquestra os agentes e gera o rascunho de um anúncio."""
+import difflib
 import json
+import unicodedata
 from dataclasses import asdict, dataclass
 from typing import Callable
 from decimal import Decimal
@@ -15,7 +17,7 @@ from anuncios.db import Banco, Status
 from anuncios.imagens import fotos_do_sku
 from anuncios.ml.cliente import MLClient
 from anuncios.preco import ResultadoPreco, calcular_preco
-from anuncios.regras import problemas_titulo, validar
+from anuncios.regras import problemas_descricao, problemas_titulo, validar
 
 MAX_FOTOS = 10
 MAX_CONCORRENTES = 20
@@ -77,6 +79,17 @@ def _concorrentes_resumo(concorrentes: list[dict]) -> list[dict]:
 
 
 MIN_CONCORRENTES_EAN = 5
+LIMIAR_SEMELHANCA = 0.85
+
+
+def _semelhanca(a: str, b: str) -> float:
+    """0 a 1: quanto dois textos são iguais (sem acentos, maiúsculas e espaços extras)."""
+    def norm(s: str) -> str:
+        d = unicodedata.normalize("NFKD", s)
+        return " ".join("".join(c for c in d if not unicodedata.combining(c)).casefold().split())
+    if not a.strip() or not b.strip():
+        return 0.0
+    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
 
 
 def _buscar_concorrentes(ml, produto) -> list[dict]:
@@ -262,7 +275,12 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
         pedido_copy = pedido_copy + [{"type": "text", "text": (
             f"O título anterior foi reprovado: \"{copy.titulo}\". Problemas: {'; '.join(reprovado)}. "
             "Escreva outro título e a descrição seguindo todas as regras.")}]
-        copy = llm.estruturado("copy", prompts.SISTEMA_COPY, pedido_copy, Copy)
+        nova = llm.estruturado("copy", prompts.SISTEMA_COPY, pedido_copy, Copy)
+        # só o título falhou: uma descrição que já passava nas regras é mantida
+        copy = nova if problemas_descricao(copy.descricao) else nova.model_copy(update={"descricao": copy.descricao})
+    if conteudo_forn and _semelhanca(copy.descricao, conteudo_forn["descricao"]) >= LIMIAR_SEMELHANCA:
+        aviso("descricao", "Descrição muito parecida com a da WeDrop; peça para gerar de novo ou reescreva "
+                           "com outras palavras")
 
     # 4. preço
     frete_fn = frete_fn_para(produto, ml, lt)

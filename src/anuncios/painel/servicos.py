@@ -113,12 +113,12 @@ class LLMDemo(LLMFalso):
             return EscolhaCategoria(category_id=cands[0]["category_id"], justificativa="Melhor aderência ao nome")
         if papel == "copy":
             return Copy(titulo=nome[:60].strip(),
-                        descricao=f"{nome}. Produto novo, com garantia de qualidade e envio rápido. "
-                                  "Confira as especificações e fotos do anúncio.")
+                        descricao=f"{nome}: prático para o dia a dia, fácil de usar e de guardar.\n\n"
+                                  "Texto de demonstração; no modo real, a descrição segue o estilo da WeDrop.")
         if papel == "ficha":
             return FichaTecnica(atributos=[AtributoValor(id="MODEL", value_name=nome[:30])])
         if papel == "imagens":
-            nomes = [b["text"].removeprefix("Arquivo: ") for b in conteudo
+            nomes = [b["text"].removeprefix("Arquivo: ").split(" | ")[0] for b in conteudo
                      if b.get("type") == "text" and b["text"].startswith("Arquivo: ")]
             return SelecaoImagens(ordem=nomes, principal_conforme=True, observacoes="ok")
         return Revisao(problemas=[])

@@ -355,3 +355,18 @@ def test_aviso_em_destaque_aparece_primeiro_sem_tag_ia(deps):
     i = next(i for i, v in enumerate(avisos) if "Nenhuma foto" in v)
     j = next(i for i, v in enumerate(avisos) if "Outro aviso" in v)
     assert i < j and avisos[i].startswith("**Atenção:**") and "[IA]" not in avisos[i]
+
+
+def test_demo_descricao_sem_garantia():
+    from anuncios.agentes.esquemas import Copy
+    llm = LLMDemo()
+    c = llm.estruturado("copy", "", [{"type": "text", "text": '{"produto": {"nome": "Tenda"}}'}], Copy)
+    assert "garantia" not in c.descricao.lower()
+
+
+def test_demo_imagens_le_nome_com_metadados():
+    from anuncios.agentes.esquemas import SelecaoImagens
+    conteudo = [{"type": "text", "text": "{}"},
+                {"type": "text", "text": "Arquivo: a.jpg | 800x800 px | fundo branco: sim"}]
+    sel = LLMDemo().estruturado("imagens", "", conteudo, SelecaoImagens)
+    assert sel.ordem == ["a.jpg"]

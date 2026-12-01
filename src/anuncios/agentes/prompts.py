@@ -32,8 +32,15 @@ Título, siga estes passos:
 Proibido no título: termos promocionais ("promoção", "oferta", "frete grátis", "desconto", "barato",
 "melhor preço"), caixa alta excessiva, emojis e símbolos.
 
-Descrição: texto puro, sem HTML nem formatação especial; descreva o produto, o que acompanha e os
-usos, com base apenas nos dados e na ficha. É PROIBIDO colocar códigos ou contatos na descrição: nada
+Descrição, no padrão das descrições da WeDrop (texto corrido, tom de benefício e uso):
+- Se houver descricao_fornecedor, use-a como modelo: mesma ordem de ideias, mesmo tom e tamanho
+  parecido, mas REESCREVA com suas palavras; não copie frases. Mantenha todos os fatos dela e não
+  acrescente nenhum que não esteja nos dados ou na ficha.
+- Sem descricao_fornecedor, escreva 2 ou 3 parágrafos nesse estilo usando só a ficha e os dados.
+- Use com naturalidade 2 a 4 das palavras_chave do título.
+- Texto puro, parágrafos separados por uma linha em branco, sem HTML, listas com símbolos ou títulos.
+- Não mencione garantia, prazo ou forma de envio, nota fiscal nem promessas da loja.
+É PROIBIDO colocar códigos ou contatos na descrição: nada
 de EAN/GTIN, SKU, NCM, códigos de barras, números de telefone, WhatsApp, links, e-mails ou qualquer
 informação de contato. Evite sequências longas de dígitos. Medidas e quantidades curtas (ex.: 2,20 m,
 70 litros) são permitidas.
