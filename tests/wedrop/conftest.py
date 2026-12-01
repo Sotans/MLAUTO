@@ -6,8 +6,8 @@ from tests.wedrop.site_falso import SiteFalso
 
 
 @pytest.fixture
-def site():
-    s = SiteFalso()
+def site(request):
+    s = SiteFalso(**getattr(request, "param", {}))
     yield s
     s.fechar()
 

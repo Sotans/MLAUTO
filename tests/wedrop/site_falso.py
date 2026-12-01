@@ -19,9 +19,11 @@ PRODUTOS = {
               "specs": [("MARCA", "FRATELLI")], "descricao": "Versão branca."},
     "41000": {"sku": "1.26052.01.1000", "nome": "Lixeira Inox 3L com Pedal", "ean": "7890000000001",
               "specs": [("MARCA", "BRINOX")], "descricao": "Lixeira com pedal e balde removível."},
+    "50000": {"sku": "VAZIO1", "nome": "Produto sem conteúdo", "ean": "7890000000002",
+              "specs": [], "descricao": ""},
 }
 # ordem do catálogo: o parecido (32091) aparece antes do exato (32090)
-ORDEM = ["32091", "32090", "41000"]
+ORDEM = ["32091", "32090", "41000", "50000"]
 
 
 def _zip_fotos() -> bytes:
@@ -37,7 +39,7 @@ def _zip_fotos() -> bytes:
 _LOGIN = """<!doctype html><html><body>
 <h2>Faça login para continuar</h2>
 <label for="email">E-mail:</label><input id="email" type="text">
-<label for="senha">Senha</label><input id="senha" type="password">
+<label for="senha">Senha</label><input id="senha" type="password" SENHA_ATTR>
 <button id="entrar">Entrar</button><p id="msg"></p>
 <script>
 document.getElementById('entrar').onclick = async () => {
@@ -49,21 +51,24 @@ document.getElementById('entrar').onclick = async () => {
 </script></body></html>"""
 
 
-def _catalogo() -> str:
+def _catalogo(atraso_ms: int = 0, link_categorias: bool = False) -> str:
+    # com atraso, a lista inicial não mostra o produto exato: só aparece quando a busca responde
     itens = "".join(
-        f'<a class="card" href="/catalog/{i}" data-sku="{escape(PRODUTOS[i]["sku"])}">'
-        f'{escape(PRODUTOS[i]["nome"])}</a><br>' for i in ORDEM)
+        f'<a class="card" href="/catalog/{i}" data-sku="{escape(PRODUTOS[i]["sku"])}"'
+        f'{" style=\"display:none\"" if atraso_ms and i == "32090" else ""}>'
+        f'{escape(PRODUTOS[i]["nome"])}</a>' for i in ORDEM)
+    extra = '<a href="/catalog/categorias">Categorias</a>' if link_categorias else ""
     return f"""<!doctype html><html><body>
-<nav><a href="/catalog">Catálogo</a></nav>
+<nav><a href="/catalog">Catálogo</a>{extra}</nav>
 <input aria-label="Buscar por nome ou SKU" placeholder="Buscar por nome ou SKU" id="busca">
 <div id="lista">{itens}</div>
 <script>
 document.getElementById('busca').oninput = (e) => {{
   const q = e.target.value.toLowerCase();
-  document.querySelectorAll('.card').forEach(a => {{
+  setTimeout(() => document.querySelectorAll('.card').forEach(a => {{
     const ok = a.textContent.toLowerCase().includes(q) || a.dataset.sku.toLowerCase().includes(q);
-    a.style.display = ok ? '' : 'none'; a.nextSibling.style && (a.nextSibling.style.display = ok ? '' : 'none');
-  }});
+    a.style.display = ok ? '' : 'none';
+  }}), {atraso_ms});
 }};
 </script></body></html>"""
 
@@ -90,7 +95,9 @@ document.getElementById('baixar').onclick = () => {{
 
 
 class SiteFalso:
-    def __init__(self):
+    def __init__(self, redirect_js=False, atraso_busca_ms=0, senha_desabilitada=False, link_categorias=False):
+        self.redirect_js, self.atraso_busca_ms = redirect_js, atraso_busca_ms
+        self.senha_desabilitada, self.link_categorias = senha_desabilitada, link_categorias
         self.logins = 0
         self.sessoes: set[str] = set()
         site = self
@@ -115,14 +122,18 @@ class SiteFalso:
             def do_GET(self):
                 u = urlparse(self.path)
                 if u.path == "/login":
-                    return self._html(_LOGIN)
+                    return self._html(_LOGIN.replace("SENHA_ATTR", "disabled" if site.senha_desabilitada else ""))
                 if not self._sessao_ok():
+                    if site.redirect_js:  # app de página única: carrega e só então manda para o login
+                        return self._html("<!doctype html><html><body><p>Carregando...</p><script>"
+                                          "setTimeout(() => location.href='/login?redirect=' + location.pathname, 300)"
+                                          "</script></body></html>")
                     self.send_response(302)
                     self.send_header("Location", "/login?redirect=" + u.path)
                     self.end_headers()
                     return
                 if u.path in ("/", "/catalog"):
-                    return self._html(_catalogo())
+                    return self._html(_catalogo(site.atraso_busca_ms, site.link_categorias))
                 if u.path.startswith("/catalog/") and u.path.split("/")[-1] in PRODUTOS:
                     return self._html(_produto(u.path.split("/")[-1]))
                 if u.path.startswith("/download/"):

@@ -58,10 +58,26 @@ def _bloco(linhas: list[str], inicio: str, fins: tuple[str, ...]) -> list[str]:
     return saida
 
 
+# rótulos que a WeDrop usa nas Especificações Técnicas (servem para detectar valor faltando)
+ROTULOS_CONHECIDOS = {
+    "MARCA", "MODELO", "NCM", "EAN", "GTIN", "PESO", "ALTURA", "LARGURA", "COMPRIMENTO", "COR",
+    "MATERIAL", "VOLTAGEM", "TENSÃO", "CAPACIDADE", "POTÊNCIA", "DIMENSÕES", "GARANTIA", "CONTEÚDO",
+}
+
+
 def extrair_especificacoes(texto: str) -> dict[str, str]:
     linhas = [l.strip() for l in texto.splitlines() if l.strip()]
     pares = _bloco(linhas, "Especificações Técnicas", ("Fornecedor", "Descrição"))
-    return {pares[i]: pares[i + 1] for i in range(0, len(pares) - 1, 2)}
+    por_posicao = {pares[i]: pares[i + 1] for i in range(0, len(pares) - 1, 2)}
+    if len(pares) % 2 == 0 and not any(v.upper() in ROTULOS_CONHECIDOS for v in por_posicao.values()):
+        return por_posicao
+    # algum valor faltou e os pares desalinharam: fica só com rótulos conhecidos seguidos de um valor
+    saida = {}
+    for i, l in enumerate(pares[:-1]):
+        prox = pares[i + 1]
+        if l.upper() in ROTULOS_CONHECIDOS and prox.upper() not in ROTULOS_CONHECIDOS:
+            saida[l] = prox
+    return saida
 
 
 def extrair_descricao(texto: str) -> str:
@@ -84,8 +100,12 @@ class ColetorWeDrop:
     def __enter__(self) -> "ColetorWeDrop":
         self._pw = sync_playwright().start()
         try:
-            self._browser = self._pw.chromium.launch(
-                headless=True, **({"executable_path": self.executable_path} if self.executable_path else {}))
+            try:
+                self._browser = self._pw.chromium.launch(
+                    headless=True, **({"executable_path": self.executable_path} if self.executable_path else {}))
+            except PlaywrightError:
+                raise WeDropErro("O navegador do robô não está instalado. No terminal, com o ambiente ativado, "
+                                 "rode: playwright install chromium") from None
             estado = str(self.sessao) if self.sessao.is_file() else None
             self._ctx = self._browser.new_context(storage_state=estado, accept_downloads=True)
             self._ctx.set_default_timeout(self.timeout_ms)
@@ -102,13 +122,26 @@ class ColetorWeDrop:
             self._pw.stop()
 
     # ---------------------------------------------------------------- passos
+    def _busca(self, page: Page):
+        return page.get_by_role("textbox", name="Buscar por nome ou SKU")
+
     def _garantir_login(self, page: Page) -> None:
+        """Abre o catálogo; se a WeDrop pedir login (por redirecionamento do servidor ou do app), entra."""
         page.goto(f"{self.base_url}/catalog")
-        if "/login" not in page.url:
+        busca, email = self._busca(page), page.get_by_role("textbox", name="E-mail:")
+        try:
+            busca.or_(email).first.wait_for(state="visible")
+        except PlaywrightError:
+            raise WeDropErro("A página do catálogo da WeDrop não carregou.") from None
+        if busca.is_visible():
             return
-        page.get_by_role("textbox", name="E-mail:").fill(self.email)
-        page.get_by_role("textbox", name="Senha").fill(self._senha)
-        page.get_by_role("button", name="Entrar").click()
+        try:
+            email.fill(self.email)
+            page.get_by_role("textbox", name="Senha").fill(self._senha)
+            page.get_by_role("button", name="Entrar").click()
+        except PlaywrightError:
+            # a mensagem do Playwright repete o texto digitado (a senha): nunca propagar
+            raise WeDropErro("Não foi possível preencher o login da WeDrop (a tela de login mudou?).") from None
         try:
             page.wait_for_url(lambda u: "/login" not in u, timeout=15000)
         except PlaywrightError:
@@ -117,26 +150,49 @@ class ColetorWeDrop:
         self._ctx.storage_state(path=str(self.sessao))
         if "/catalog" not in page.url:
             page.goto(f"{self.base_url}/catalog")
+        try:
+            self._busca(page).wait_for(state="visible")
+        except PlaywrightError:
+            raise WeDropErro("Depois do login, o catálogo da WeDrop não abriu.") from None
 
     def _abrir_produto(self, page: Page, sku: str) -> str:
         """Busca o SKU e abre o resultado cuja página mostra exatamente esse SKU; devolve o texto da página."""
-        busca = page.get_by_role("textbox", name="Buscar por nome ou SKU")
-        busca.fill(sku)
-        page.wait_for_timeout(1200)  # a lista filtra enquanto digita
-        links = page.locator('a[href*="/catalog/"]:visible')
-        hrefs = []
-        for i in range(min(links.count(), MAX_CANDIDATOS * 3)):
-            h = links.nth(i).get_attribute("href") or ""
-            if re.search(r"/catalog/[^/?#]+", h) and h not in hrefs:
-                hrefs.append(h)
-        for h in hrefs[:MAX_CANDIDATOS]:
+        antes = self._resultados(page)
+        self._busca(page).fill(sku)
+        # a lista filtra depois de digitar (às vezes consultando o servidor): espera ela mudar
+        try:
+            page.wait_for_function(
+                """(antes) => {
+                    const v = [...document.querySelectorAll('a[href*="/catalog/"]')]
+                      .filter(a => a.offsetParent !== null && /\\/catalog\\/\\d+/.test(a.getAttribute('href')))
+                      .map(a => a.getAttribute('href'));
+                    return JSON.stringify(v) !== JSON.stringify(antes);
+                }""", arg=antes, timeout=10000)
+        except PlaywrightError:
+            pass  # a lista pode já estar filtrada ou não mudar; segue com o que houver
+        page.wait_for_timeout(400)
+        for h in self._resultados(page)[:MAX_CANDIDATOS]:
             page.goto(h if h.startswith("http") else f"{self.base_url}{h}")
-            page.get_by_text("SKU:", exact=False).first.wait_for()
+            try:
+                page.get_by_text("SKU:", exact=False).first.wait_for(timeout=8000)
+            except PlaywrightError:
+                continue
             texto = page.inner_text("body")
             m = _RE_SKU.search(texto)
             if m and _mesmo_sku(m.group(1), sku):
                 return texto
         raise ProdutoNaoEncontrado(f"SKU {sku} não encontrado no catálogo da WeDrop")
+
+    @staticmethod
+    def _resultados(page: Page) -> list[str]:
+        """Links visíveis para páginas de produto (/catalog/<id numérico>), sem repetição, em ordem."""
+        links = page.locator('a[href*="/catalog/"]:visible')
+        hrefs: list[str] = []
+        for i in range(min(links.count(), 60)):
+            h = links.nth(i).get_attribute("href") or ""
+            if re.search(r"/catalog/\d+(?:[/?#]|$)", h) and h not in hrefs:
+                hrefs.append(h)
+        return hrefs
 
     def _descricao(self, page: Page, texto: str) -> str:
         try:
@@ -160,6 +216,8 @@ class ColetorWeDrop:
         return destino
 
     def coletar(self, sku: str, baixar_fotos: bool = True) -> ConteudoFornecedor:
+        if not sku or "/" in sku or "\\" in sku or sku.startswith("."):
+            raise WeDropErro(f"SKU inválido para nome de arquivo: {sku!r}")
         if self._coletados:
             self.dormir(self.pausa_s)
         self._coletados += 1
@@ -167,7 +225,10 @@ class ColetorWeDrop:
         self._garantir_login(page)
         texto = self._abrir_produto(page, sku)
         especificacoes = extrair_especificacoes(texto)
-        zip_path = self._baixar_zip(page, sku) if baixar_fotos else None
         descricao = self._descricao(page, texto)
+        if not descricao and not especificacoes:
+            raise WeDropErro(f"Não achei descrição nem especificações na página do SKU {sku} "
+                             "(conteúdo vazio ou a página mudou)")
+        zip_path = self._baixar_zip(page, sku) if baixar_fotos else None
         return ConteudoFornecedor(sku=sku, descricao=descricao, especificacoes=especificacoes,
                                   zip_path=zip_path)
