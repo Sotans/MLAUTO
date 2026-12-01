@@ -43,3 +43,25 @@ def test_limpar_nome_remove_cor_e_codigos():
     assert limpar_nome("Fogareiro Portátil Flex a Gás - Azul") == "Fogareiro Portátil Flex a Gás"
     assert limpar_nome("Kit Bloco TW883-6 Magnético 63 Peças") == "Kit Bloco Magnético 63 Peças"
     assert limpar_nome("  Barraca de Camping  Impermeável ") == "Barraca de Camping Impermeável"
+
+
+def test_limpar_nome_preserva_modelos_e_medidas():
+    assert limpar_nome("Placa RTX3060 12GB") == "Placa RTX3060 12GB"
+    assert limpar_nome("Conjunto Infantil 4/5 Anos") == "Conjunto Infantil 4/5 Anos"
+    assert limpar_nome("Cabo USB-C 1.5M Turbo") == "Cabo USB-C 1.5M Turbo"
+    assert limpar_nome("Fone Bluetooth 5.0 TWS i12") == "Fone Bluetooth 5.0 TWS i12"
+    assert limpar_nome("Lixeira 1.26052.01.1000 Inox") == "Lixeira Inox"
+    assert limpar_nome("Cafeteira CO9115676 Francesa") == "Cafeteira Francesa"
+
+
+def test_limpar_nome_travessao_e_nome_que_ficaria_vazio():
+    assert limpar_nome("Bicicleta Aro 16 – Lilás") == "Bicicleta Aro 16"
+    assert limpar_nome("Bicicleta Aro 16 — Lilás") == "Bicicleta Aro 16"
+    assert limpar_nome("TW883-6") == "TW883-6"
+    assert limpar_nome("Kit TW883-6") == "Kit TW883-6"
+
+
+def test_termos_ignora_letra_solta_e_numero_sozinho():
+    t = termos_frequentes(["Copo Térmico c/ Tampa 2 Unidades", "Copo Térmico c/ Alça 2 Peças"])
+    assert "c" not in t and "2" not in t
+    assert "copo" in t and "copo térmico" in t

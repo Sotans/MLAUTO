@@ -160,17 +160,21 @@ def _escolher_fotos(produto, dados_prod: dict, deps: "Dependencias", aviso) -> t
         if produto.imagem_url:
             return [produto.imagem_url], sel.principal_conforme
         escolhidas = list(usadas)
+    principal_ok = sel.principal_conforme
     if not escolhidas[0].fundo_branco:
         branca = next((f for f in escolhidas if f.fundo_branco), None)
         if branca:
             escolhidas.remove(branca)
             escolhidas.insert(0, branca)
-            aviso("imagens", f"Foto principal trocada por {branca.caminho.name}, que tem fundo branco")
+            # a avaliação da IA era da foto anterior; a nova principal precisa de conferência humana
+            aviso("imagens", f"Foto principal trocada por {branca.caminho.name}, que tem fundo branco "
+                             f"(a IA tinha escolhido {sel.ordem[0] if sel.ordem else 'outra'}); confira se ela "
+                             "não tem texto, logotipo ou moldura")
+            principal_ok = True
         else:
             aviso("imagens", "Nenhuma foto com fundo branco; use a ferramenta de imagens do Mercado Livre "
-                             "na foto principal")
-    # a troca automática resolve o fundo; o julgamento da IA continua valendo para texto/logo/moldura
-    return [str(f.caminho.resolve()) for f in escolhidas], sel.principal_conforme
+                             "na foto principal", destaque=True)
+    return [str(f.caminho.resolve()) for f in escolhidas], principal_ok
 
 
 def gerar_rascunho(anuncio_id: int, deps: Dependencias) -> Rascunho:
@@ -213,9 +217,9 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     lt = cfg.preco.listing_type_id
     extras: list[Problema] = []
 
-    def aviso(campo: str, msg: str, sev: str = "aviso", origem: str = "gerador") -> None:
+    def aviso(campo: str, msg: str, sev: str = "aviso", origem: str = "gerador", destaque: bool = False) -> None:
         extras.append(Problema(campo=campo, mensagem=msg, severidade=sev,  # type: ignore[arg-type]
-                               origem=origem))  # type: ignore[arg-type]
+                               origem=origem, destaque=destaque))  # type: ignore[arg-type]
 
     # 1. categoria
     candidatas = ml.prever_categoria(produto.nome)
@@ -275,7 +279,8 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     # 5. imagens
     imagens, principal_ok = _escolher_fotos(produto, dados_prod, deps, aviso)
     if not principal_ok:
-        aviso("imagens", "Foto principal pode não atender às regras do ML (fundo branco)")
+        aviso("imagens", "A IA avaliou que a foto principal pode ter texto, logotipo, moldura ou não "
+                         "mostrar bem o produto")
 
     # 6. validação e revisão
     r = Rascunho(

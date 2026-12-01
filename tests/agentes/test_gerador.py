@@ -160,7 +160,7 @@ def test_foto_principal_nao_conforme_e_problemas_do_revisor(tmp_path, banco):
     aid, deps = montar(tmp_path, banco, resp=resp)
     r = gerar_rascunho(aid, deps)
     assert [p.mensagem for p in r.problemas].count("y") == 1
-    assert any("fundo branco" in p.mensagem for p in r.problemas)
+    assert any("logotipo" in p.mensagem for p in r.problemas)
     # o agente não escolheu nenhuma foto: cai na imagem do catálogo, com aviso
     assert r.imagens == ["https://x.com/i.jpg"]
     assert any(p.mensagem == "Agente de imagens não selecionou fotos; revise as imagens"
@@ -421,3 +421,45 @@ def test_prompt_copy_tem_metodo():
     from anuncios.agentes.prompts import SISTEMA_COPY
     for trecho in ("termos_frequentes", "produto + marca + modelo", "palavras_chave", "descartadas"):
         assert trecho in SISTEMA_COPY
+
+
+def test_concorrentes_vazios_titulo_ainda_gerado(tmp_path, banco):
+    ml = MLBusca({})
+    aid, deps = montar(tmp_path, banco, ml=ml)
+    r = gerar_rascunho(aid, deps)
+    texto = next(c for c in deps.llm.chamadas if c["papel"] == "copy")["conteudo"][0]["text"]
+    assert '"termos_frequentes": []' in texto and r.titulo
+
+
+def test_troca_da_principal_nao_contradiz_avaliacao_da_ia(tmp_path, banco):
+    _fotos(tmp_path, [("amb.jpg", "olive", 800), ("branca.jpg", "white", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["amb.jpg", "branca.jpg"], principal_conforme=False,
+                                            observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    msgs = [p.mensagem for p in r.problemas if p.campo == "imagens"]
+    assert len(msgs) == 1
+    assert "branca.jpg" in msgs[0] and "texto" in msgs[0]
+
+
+def test_avaliacao_da_ia_sem_troca_fala_de_texto_logo(tmp_path, banco):
+    _fotos(tmp_path, [("branca.jpg", "white", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["branca.jpg"], principal_conforme=False, observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    msg = next(p.mensagem for p in r.problemas if p.campo == "imagens")
+    assert "logotipo" in msg and "fundo branco" not in msg
+
+
+def test_sem_foto_branca_e_aviso_em_destaque(tmp_path, banco):
+    _fotos(tmp_path, [("amb.jpg", "olive", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["amb.jpg"], principal_conforme=True, observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    p = next(p for p in r.problemas if "Nenhuma foto com fundo branco" in p.mensagem)
+    assert p.destaque and p.severidade == "aviso"
+
+
+def test_prompt_imagens_avisa_da_troca_automatica():
+    from anuncios.agentes.prompts import SISTEMA_IMAGENS
+    assert "o sistema coloca em primeiro" in SISTEMA_IMAGENS

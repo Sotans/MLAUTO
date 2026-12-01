@@ -49,6 +49,7 @@ class Problema(ProblemaRevisor):
     # "regra": determinístico, sempre recalculado na aprovação; "revisor"/"gerador": vindos dos
     # agentes, guardados no rascunho e só liberados pelo operador
     origem: Literal["regra", "revisor", "gerador"] = "regra"
+    destaque: bool = False  # aviso calculado pelo sistema que merece atenção especial no painel
 
 
 class Revisao(BaseModel):

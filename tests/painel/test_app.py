@@ -339,3 +339,19 @@ def test_aprovacao_abre_rascunho_antigo_sem_palavras_chave(deps):
     deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=json.dumps(antigo))
     at = abrir(deps)
     assert not at.exception
+
+
+def test_aviso_em_destaque_aparece_primeiro_sem_tag_ia(deps):
+    from anuncios.agentes.esquemas import Problema
+    deps.banco.upsert_produto(produto("S1"))
+    aid = deps.banco.criar_anuncio("S1")
+    r = rascunho("S1").model_copy(update={"problemas": [
+        Problema(campo="imagens", mensagem="Outro aviso", severidade="aviso", origem="gerador"),
+        Problema(campo="imagens", mensagem="Nenhuma foto com fundo branco; use a ferramenta",
+                 severidade="aviso", origem="gerador", destaque=True)]})
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=r.model_dump_json())
+    at = abrir(deps)
+    avisos = [w.value for w in at.warning]
+    i = next(i for i, v in enumerate(avisos) if "Nenhuma foto" in v)
+    j = next(i for i, v in enumerate(avisos) if "Outro aviso" in v)
+    assert i < j and avisos[i].startswith("**Atenção:**") and "[IA]" not in avisos[i]

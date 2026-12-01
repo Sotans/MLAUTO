@@ -208,12 +208,16 @@ _ORIGEM = {"revisor": " [revisor IA]", "gerador": " [IA]"}
 
 def _problemas(r: Rascunho) -> None:
     bloqueios = [p for p in r.problemas if p.severidade == "bloqueia"]
-    avisos = [p for p in r.problemas if p.severidade != "bloqueia"]
+    destaques = [p for p in r.problemas if p.severidade != "bloqueia" and p.destaque]
+    avisos = [p for p in r.problemas if p.severidade != "bloqueia" and not p.destaque]
     if not r.problemas:
         st.success("Nenhum problema encontrado pelas regras e pelo revisor.")
-    for p in bloqueios + avisos:
-        texto = f"{p.campo}: {p.mensagem}{_ORIGEM.get(p.origem, '')}"
-        (st.error if p.severidade == "bloqueia" else st.warning)(texto)
+    for p in bloqueios:
+        st.error(f"{p.campo}: {p.mensagem}{_ORIGEM.get(p.origem, '')}")
+    for p in destaques:  # calculados pelo sistema: sem a etiqueta de IA
+        st.warning(f"**Atenção:** {p.campo}: {p.mensagem}")
+    for p in avisos:
+        st.warning(f"{p.campo}: {p.mensagem}{_ORIGEM.get(p.origem, '')}")
 
 
 def _cartao(deps: Dependencias, a) -> None:

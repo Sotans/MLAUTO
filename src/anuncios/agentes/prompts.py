@@ -59,6 +59,9 @@ como informados em `ordem`, nesta sequência ideal:
 4. Escala ou uso (produto em uso ou ao lado de algo conhecido).
 5. Foto da embalagem ou do conteúdo da caixa, se houver.
 Descarte fotos repetidas ou quase iguais, de baixa resolução e as que não mostram o produto real.
+Atenção: se a sua primeira foto não for "fundo branco: sim", o sistema coloca em primeiro a primeira
+foto escolhida que for. Por isso, não escolha fotos de fundo branco que tenham texto, logotipo ou
+moldura.
 Marque principal_conforme como falso se a primeira foto tiver texto, logotipo, marca d'água, moldura ou
 não mostrar o produto com clareza, e explique em observacoes. Use observacoes também para dizer o que
 descartou e por quê, em uma ou duas frases.
