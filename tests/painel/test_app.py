@@ -377,3 +377,21 @@ def test_demo_ml_le_anuncios_do_mesmo_ean():
     ids = [c["id"] for c in ml.buscar_concorrentes("7891234567895")]
     itens = ml.itens(ids)
     assert len(itens) == len(ids) and all("seller_id" in i and i["attributes"] for i in itens)
+
+
+def test_aprovacao_mostra_ficha_com_origem(deps):
+    from anuncios.agentes.esquemas import AtributoValor
+    deps.banco.upsert_produto(produto("S1"))
+    aid = deps.banco.criar_anuncio("S1")
+    r = rascunho("S1").model_copy(update={"atributos": [
+        AtributoValor(id="COLOR", value_name="Preto", origem="foto", nome="Cor"),
+        AtributoValor(id="VOLTAGE", value_name="220V", origem="mesmo_ean", nome="Voltagem", vendedores=3),
+        AtributoValor(id="MATERIAL", value_name="Vidro")]})
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=r.model_dump_json())
+    at = abrir(deps)
+    assert not at.exception
+    tabela = next(d.value for d in at.dataframe if "Atributo" in d.value.columns)
+    linhas = {row["Atributo"]: row["Origem"] for row in tabela.to_dict("records")}
+    assert linhas["Cor"] == "pela foto"
+    assert linhas["Voltagem"] == "por 3 anúncios com o mesmo EAN"
+    assert linhas["MATERIAL"] == "—"

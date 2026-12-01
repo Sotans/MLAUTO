@@ -36,6 +36,16 @@ def com_atributos_fixos(atributos: list[AtributoValor], produto) -> list[Atribut
     return attrs + [AtributoValor(id=k, value_name=v, origem="planilha") for k, v in fixos.items()]
 
 
+def _com_nomes(attrs: list[AtributoValor], atributos_categoria: list[dict],
+               consenso: list[dict]) -> list[AtributoValor]:
+    """Acrescenta o nome legível e, para valores do mesmo EAN, quantos vendedores os informam."""
+    nomes = {a.get("id"): a.get("name") for a in atributos_categoria}
+    vendedores = {c["id"]: c["vendedores"] for c in consenso}
+    return [a.model_copy(update={
+        "nome": a.nome or nomes.get(a.id),
+        "vendedores": vendedores.get(a.id) if a.origem == "mesmo_ean" else None}) for a in attrs]
+
+
 def frete_fn_para(produto, ml, listing_type_id: str):
     """Função preço -> frete, ou None se faltam peso/medidas."""
     medidas = _medidas(produto)
@@ -281,7 +291,7 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
         motivo = motivo_sem_gtin(atributos)
         if motivo:
             aceitos.append(motivo)
-    attrs = com_atributos_fixos(aceitos, produto)
+    attrs = _com_nomes(com_atributos_fixos(aceitos, produto), atributos, consenso)
     nomes_attr = {a.get("id"): a.get("name") for a in atributos}
     nome_cat = next((c.get("category_name") for c in candidatas if c.get("category_id") == cat), None)
     pedido_copy = _texto({

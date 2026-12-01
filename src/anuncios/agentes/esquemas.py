@@ -28,6 +28,8 @@ class AtributoValor(BaseModel):
     value_name: str
     # de onde veio o valor; nunca é enviado ao ML (o payload usa só id e value_name)
     origem: Literal["planilha", "fornecedor", "foto", "mesmo_ean"] | None = None
+    nome: str | None = None        # nome legível do atributo na categoria (preenchido pelo sistema)
+    vendedores: int | None = None  # origem mesmo_ean: quantos vendedores informam esse valor
 
 
 class FichaTecnica(BaseModel):

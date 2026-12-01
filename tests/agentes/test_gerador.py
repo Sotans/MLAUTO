@@ -626,3 +626,14 @@ def test_prompt_ficha_fontes_e_origem():
     from anuncios.agentes.prompts import SISTEMA_FICHA
     for trecho in ("atributos_mesmo_ean", "origem", "cor, formato", "relevancia"):
         assert trecho in SISTEMA_FICHA
+
+
+def test_rascunho_guarda_nome_e_vendedores_do_atributo(tmp_path, banco):
+    ml = MLBusca({"7891234567895": [_item(1, "Tenda A"), _item(2, "Tenda B")]})
+    resp = respostas(ficha=FichaTecnica(atributos=[AtributoValor(id="BRAND", value_name="Acme", origem="mesmo_ean")]))
+    aid, deps = montar(tmp_path, banco, ml=ml, resp=resp)
+    r = gerar_rascunho(aid, deps)
+    sku = next(a for a in r.atributos if a.id == "SELLER_SKU")
+    assert sku.origem == "planilha"
+    marca = next(a for a in r.atributos if a.id == "BRAND")
+    assert marca.nome == "Marca"

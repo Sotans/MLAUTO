@@ -691,3 +691,12 @@ def test_reabrir_so_de_rejeitado(banco):
     aid, deps = montar(banco, MLFalso())
     with pytest.raises(TransicaoInvalida):
         reabrir(aid, deps)
+
+
+def test_payload_nao_envia_origem_nem_detalhes_internos():
+    from anuncios.agentes.esquemas import AtributoValor
+    r = rascunho(atributos=[AtributoValor(id="COLOR", value_name="Preto", origem="foto", nome="Cor", vendedores=None),
+                            AtributoValor(id="VOLTAGE", value_name="220V", origem="mesmo_ean", nome="Voltagem",
+                                          vendedores=3)])
+    p = montar_payload(r, [])
+    assert p["attributes"] == [{"id": "COLOR", "value_name": "Preto"}, {"id": "VOLTAGE", "value_name": "220V"}]

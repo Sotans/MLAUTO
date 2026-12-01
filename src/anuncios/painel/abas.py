@@ -220,6 +220,22 @@ def _problemas(r: Rascunho) -> None:
         st.warning(f"{p.campo}: {p.mensagem}{_ORIGEM.get(p.origem, '')}")
 
 
+def _origem_legivel(a) -> str:
+    if a.origem == "mesmo_ean":
+        return f"por {a.vendedores} anúncios com o mesmo EAN" if a.vendedores else "anúncios com o mesmo EAN"
+    return {"planilha": "planilha", "fornecedor": "fornecedor", "foto": "pela foto"}.get(a.origem or "", "—")
+
+
+def _ficha(r: Rascunho) -> None:
+    if not r.atributos:
+        return
+    st.markdown("##### Ficha técnica")
+    st.dataframe([{"Atributo": a.nome or a.id, "Valor": a.value_name, "Origem": _origem_legivel(a)}
+                  for a in r.atributos], hide_index=True, width="stretch")
+    if any(a.origem in ("foto", "mesmo_ean") for a in r.atributos):
+        st.caption("Confira os valores que vieram da foto ou de outros anúncios antes de aprovar.")
+
+
 def _cartao(deps: Dependencias, a) -> None:
     r = Rascunho.model_validate(a.rascunho)
     produto = deps.banco.produto(a.sku)
@@ -250,6 +266,7 @@ def _cartao(deps: Dependencias, a) -> None:
                 st.error("Preço abaixo do piso de margem")
             if produto is not None:
                 st.caption(f"Custo atual do fornecedor: {reais(produto.custo)}")
+        _ficha(r)
         st.markdown("##### Conferência")
         _problemas(r)
         motivo = st.text_input("Motivo da rejeição (opcional)", key=f"motivo_{a.id}")
