@@ -111,3 +111,12 @@ def test_sku_duplicado_bloqueia():
     ps = run(p=produto(alertas=["sku_duplicado"]))
     assert any(p.campo == "sku" and p.severidade == "bloqueia"
                and p.mensagem == "SKU repetido na planilha do fornecedor" for p in ps)
+
+
+def test_problemas_titulo():
+    from anuncios.regras import problemas_titulo
+    cfg = Config()
+    assert problemas_titulo("Tenda de Camping 4 Pessoas", cfg) == []
+    assert problemas_titulo("", cfg) == ["Título vazio"]
+    assert problemas_titulo("x" * 61, cfg) == ["Título com mais de 60 caracteres (61)"]
+    assert problemas_titulo("Tenda PROMOÇÃO", cfg) == ["Título contém termo proibido: promoção"]

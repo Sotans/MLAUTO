@@ -37,6 +37,20 @@ def _descricao_proibida(desc: str) -> str | None:
     return None
 
 
+def problemas_titulo(titulo: str, cfg: Config) -> list[str]:
+    """Regras fixas do título (as mesmas que bloqueiam a aprovação)."""
+    t = titulo.strip()
+    ps = []
+    if not t:
+        ps.append("Título vazio")
+    elif len(t) > _LIMITE_TITULO:
+        ps.append(f"Título com mais de {_LIMITE_TITULO} caracteres ({len(t)})")
+    termo = _contem_termo(titulo, cfg.termos_proibidos_titulo)
+    if termo:
+        ps.append(f"Título contém termo proibido: {termo}")
+    return ps
+
+
 def problemas_do_produto(produto: ProdutoCatalogo, eans_duplicados: set[str]) -> list[Problema]:
     """Alertas do catálogo que sempre bloqueiam (conferidos na aprovação, publicação e ativação)."""
     ps: list[Problema] = []
@@ -59,14 +73,8 @@ def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
     def add(campo: str, msg: str, sev: str = "bloqueia") -> None:
         ps.append(Problema(campo=campo, mensagem=msg, severidade=sev))  # type: ignore[arg-type]
 
-    titulo = r.titulo.strip()
-    if not titulo:
-        add("titulo", "Título vazio")
-    elif len(titulo) > _LIMITE_TITULO:
-        add("titulo", f"Título com mais de {_LIMITE_TITULO} caracteres ({len(titulo)})")
-    termo = _contem_termo(r.titulo, cfg.termos_proibidos_titulo)
-    if termo:
-        add("titulo", f"Título contém termo proibido: {termo}")
+    for msg in problemas_titulo(r.titulo, cfg):
+        add("titulo", msg)
 
     achado = _descricao_proibida(r.descricao)
     if achado:

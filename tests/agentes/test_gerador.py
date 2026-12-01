@@ -102,7 +102,7 @@ def test_rascunho_completo_salvo_como_rascunho(tmp_path, banco):
     assert deps.ml.frete_args == [] or deps.ml.frete_args[0] == (1250, (20, 10, 30))
     assert not a.erro
     assert r.problemas == []
-    assert [c["papel"] for c in deps.llm.chamadas] == ["categoria", "copy", "ficha", "imagens", "revisor"]
+    assert [c["papel"] for c in deps.llm.chamadas] == ["categoria", "ficha", "copy", "imagens", "revisor"]
 
 
 def test_seller_sku_e_gtin_sempre_do_catalogo(tmp_path, banco):
@@ -353,3 +353,71 @@ def test_sem_ean_busca_pelo_nome_limpo(tmp_path, banco):
     aid, deps = montar(tmp_path, banco, prod=produto(ean=None, nome="Tenda de Camping - Verde"), ml=ml)
     gerar_rascunho(aid, deps)
     assert ml.buscas == ["Tenda de Camping"]
+
+
+# ---------------------------------------------------------------- título com método
+
+class LLMSequencia(LLMFalso):
+    """Devolve, para cada papel, o próximo item da lista (ou o único valor)."""
+
+    def estruturado(self, papel, sistema, conteudo, esquema):
+        r = self.respostas[papel]
+        if isinstance(r, list):
+            self.chamadas.append({"papel": papel, "sistema": sistema, "conteudo": conteudo, "esquema": esquema})
+            return r.pop(0)
+        return super().estruturado(papel, sistema, conteudo, esquema)
+
+
+def _copy(titulo, **kw):
+    return Copy(titulo=titulo, descricao="Tenda de camping para quatro pessoas.", **kw)
+
+
+def test_copy_recebe_ficha_categoria_e_termos(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    gerar_rascunho(aid, deps)
+    texto = next(c for c in deps.llm.chamadas if c["papel"] == "copy")["conteudo"][0]["text"]
+    assert '"categoria": "Tendas"' in texto
+    assert '"ficha"' in texto and "Acme" in texto
+    assert '"termos_frequentes"' in texto
+
+
+def test_titulo_reprovado_e_refeito_uma_vez(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    deps.llm = LLMSequencia({**respostas(), "copy": [_copy("Tenda PROMOÇÃO Camping"), _copy("Tenda de Camping Acme 4 Pessoas")]})
+    r = gerar_rascunho(aid, deps)
+    copies = [c for c in deps.llm.chamadas if c["papel"] == "copy"]
+    assert len(copies) == 2
+    pedido = copies[1]["conteudo"][-1]["text"]
+    assert "Tenda PROMOÇÃO Camping" in pedido and "termo proibido" in pedido
+    assert r.titulo == "Tenda de Camping Acme 4 Pessoas"
+
+
+def test_titulo_reprovado_duas_vezes_segue_com_bloqueio(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    deps.llm = LLMSequencia({**respostas(), "copy": [_copy("x" * 70), _copy("y" * 70)]})
+    r = gerar_rascunho(aid, deps)
+    assert len([c for c in deps.llm.chamadas if c["papel"] == "copy"]) == 2
+    assert any(p.campo == "titulo" and p.severidade == "bloqueia" for p in r.problemas)
+
+
+def test_titulo_bom_nao_e_refeito(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    gerar_rascunho(aid, deps)
+    assert len([c for c in deps.llm.chamadas if c["papel"] == "copy"]) == 1
+
+
+def test_palavras_chave_salvas_no_rascunho(tmp_path, banco):
+    from anuncios.agentes.esquemas import TermoDescartado
+    c = _copy("Tenda de Camping Acme 4 Pessoas", palavras_chave=["tenda", "camping"],
+              descartadas=[TermoDescartado(termo="impermeável", motivo="não consta nos dados")])
+    aid, deps = montar(tmp_path, banco, resp=respostas(copy=c))
+    r = gerar_rascunho(aid, deps)
+    assert r.palavras_chave == ["tenda", "camping"]
+    assert r.palavras_descartadas == [{"termo": "impermeável", "motivo": "não consta nos dados"}]
+    assert banco.anuncio(aid).rascunho["palavras_chave"] == ["tenda", "camping"]
+
+
+def test_prompt_copy_tem_metodo():
+    from anuncios.agentes.prompts import SISTEMA_COPY
+    for trecho in ("termos_frequentes", "produto + marca + modelo", "palavras_chave", "descartadas"):
+        assert trecho in SISTEMA_COPY

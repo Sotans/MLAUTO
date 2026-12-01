@@ -11,9 +11,16 @@ class EscolhaCategoria(BaseModel):
     justificativa: str
 
 
+class TermoDescartado(BaseModel):
+    termo: str
+    motivo: str
+
+
 class Copy(BaseModel):
     titulo: str
     descricao: str
+    palavras_chave: list[str] = []
+    descartadas: list[TermoDescartado] = []
 
 
 class AtributoValor(BaseModel):
@@ -59,6 +66,8 @@ class Rascunho(BaseModel):
     listing_type_id: str
     problemas: list[Problema]
     custo_llm_usd: float
+    palavras_chave: list[str] = []
+    palavras_descartadas: list[dict] = []
 
 
 def preco_para_dict(r: ResultadoPreco) -> dict:

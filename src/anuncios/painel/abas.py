@@ -228,6 +228,11 @@ def _cartao(deps: Dependencias, a) -> None:
         with col_dados:
             titulo = st.text_input("Título (até 60 caracteres)", r.titulo,
                                    key=f"titulo_{a.id}")
+            if r.palavras_chave:
+                st.caption("Palavras-chave usadas: " + ", ".join(r.palavras_chave))
+            if r.palavras_descartadas:
+                st.caption("Termos dos concorrentes descartados: " + "; ".join(
+                    f"{d.get('termo')} ({d.get('motivo')})" for d in r.palavras_descartadas))
             descricao = st.text_area("Descrição", r.descricao, key=f"descricao_{a.id}", height=140)
             try:
                 atual = float(Decimal(str(r.preco["preco"])))

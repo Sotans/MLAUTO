@@ -315,3 +315,27 @@ def test_coletor_demo_gera_zip_valido(tmp_path):
     with montar_coletor(cfg, demo=True)() as c:
         r = c.coletar("X1")
     assert zipfile.is_zipfile(r.zip_path) and r.descricao
+
+
+def test_aprovacao_mostra_palavras_chave(deps):
+    deps.banco.upsert_produto(produto("S1"))
+    aid = deps.banco.criar_anuncio("S1")
+    r = rascunho("S1").model_copy(update={"palavras_chave": ["tenda", "camping"],
+                                          "palavras_descartadas": [{"termo": "inflável", "motivo": "não consta"}]})
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=r.model_dump_json())
+    at = abrir(deps)
+    assert not at.exception
+    textos = " ".join(c.value for c in at.caption)
+    assert "tenda, camping" in textos and "inflável (não consta)" in textos
+
+
+def test_aprovacao_abre_rascunho_antigo_sem_palavras_chave(deps):
+    deps.banco.upsert_produto(produto("S1"))
+    aid = deps.banco.criar_anuncio("S1")
+    antigo = rascunho("S1").model_dump()
+    antigo.pop("palavras_chave", None)
+    antigo.pop("palavras_descartadas", None)
+    import json
+    deps.banco.mudar_status(aid, Status.rascunho, rascunho_json=json.dumps(antigo))
+    at = abrir(deps)
+    assert not at.exception

@@ -15,7 +15,7 @@ from anuncios.db import Banco, Status
 from anuncios.imagens import fotos_do_sku
 from anuncios.ml.cliente import MLClient
 from anuncios.preco import ResultadoPreco, calcular_preco
-from anuncios.regras import validar
+from anuncios.regras import problemas_titulo, validar
 
 MAX_FOTOS = 10
 MAX_CONCORRENTES = 20
@@ -239,17 +239,26 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     termos = termos_frequentes([c.get("title") or "" for c in brutos])
     tendencias = ml.tendencias(cat)
 
-    # 3. copy e ficha
-    copy = llm.estruturado(
-        "copy", prompts.SISTEMA_COPY,
-        _texto({"produto": dados_prod, "concorrentes": concorrentes, "termos_frequentes": termos,
-                "tendencias": tendencias}), Copy)
+    # 3. ficha técnica, depois título e descrição (o título usa a ficha)
     ficha = llm.estruturado(
         "ficha", prompts.SISTEMA_FICHA,
         _texto({"produto": dados_prod, "categoria": cat,
                 "atributos_categoria": _atributos_resumo(atributos),
                 "obrigatorios": obrigatorios, "concorrentes": concorrentes}), FichaTecnica)
     attrs = com_atributos_fixos(ficha.atributos, produto)
+    nomes_attr = {a.get("id"): a.get("name") for a in atributos}
+    nome_cat = next((c.get("category_name") for c in candidatas if c.get("category_id") == cat), None)
+    pedido_copy = _texto({
+        "produto": dados_prod, "categoria": nome_cat or cat,
+        "ficha": [{"atributo": nomes_attr.get(a.id) or a.id, "valor": a.value_name} for a in attrs],
+        "termos_frequentes": termos, "tendencias": tendencias, "concorrentes": concorrentes})
+    copy = llm.estruturado("copy", prompts.SISTEMA_COPY, pedido_copy, Copy)
+    reprovado = problemas_titulo(copy.titulo, cfg)
+    if reprovado:  # uma nova tentativa, dizendo o que estava errado
+        pedido_copy = pedido_copy + [{"type": "text", "text": (
+            f"O título anterior foi reprovado: \"{copy.titulo}\". Problemas: {'; '.join(reprovado)}. "
+            "Escreva outro título e a descrição seguindo todas as regras.")}]
+        copy = llm.estruturado("copy", prompts.SISTEMA_COPY, pedido_copy, Copy)
 
     # 4. preço
     frete_fn = frete_fn_para(produto, ml, lt)
@@ -272,7 +281,8 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     r = Rascunho(
         sku=produto.sku, category_id=cat, titulo=copy.titulo.strip(), descricao=copy.descricao,
         atributos=attrs, preco=preco, imagens=imagens, listing_type_id=lt,
-        problemas=[], custo_llm_usd=0.0)
+        problemas=[], custo_llm_usd=0.0, palavras_chave=copy.palavras_chave,
+        palavras_descartadas=[d.model_dump() for d in copy.descartadas])
     problemas = validar(r, produto, obrigatorios, banco.eans_duplicados(), cfg) + extras
     revisao = llm.estruturado(
         "revisor", prompts.SISTEMA_REVISOR,
