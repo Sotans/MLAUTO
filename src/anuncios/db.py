@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS eventos (
     para_status TEXT NOT NULL, detalhe TEXT NOT NULL DEFAULT '', em TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS importacoes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, arquivo TEXT NOT NULL, em TEXT NOT NULL, resumo_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS conteudo_fornecedor (
+    sku TEXT PRIMARY KEY, descricao TEXT NOT NULL, especificacoes_json TEXT NOT NULL, coletado_em TEXT NOT NULL);
 """
 
 _CAMPOS_MUTAVEIS = {"rascunho_json", "ml_item_id", "erro"}
@@ -184,6 +186,22 @@ class Banco:
         r = self._con.execute("SELECT 1 FROM eventos WHERE anuncio_id=? AND detalhe=? LIMIT 1",
                               (anuncio_id, MARCA_CRIACAO)).fetchone()
         return r is not None
+
+    def salvar_conteudo(self, c) -> None:
+        """Guarda descrição e especificações coletadas do fornecedor (ConteudoFornecedor)."""
+        self._con.execute(
+            "INSERT INTO conteudo_fornecedor (sku, descricao, especificacoes_json, coletado_em) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(sku) DO UPDATE SET descricao=excluded.descricao, "
+            "especificacoes_json=excluded.especificacoes_json, coletado_em=excluded.coletado_em",
+            (c.sku, c.descricao, json.dumps(c.especificacoes, ensure_ascii=False), agora()))
+        self._commit()
+
+    def conteudo(self, sku: str) -> dict | None:
+        r = self._con.execute("SELECT descricao, especificacoes_json FROM conteudo_fornecedor WHERE sku=?",
+                              (sku,)).fetchone()
+        if r is None:
+            return None
+        return {"descricao": r["descricao"], "especificacoes": json.loads(r["especificacoes_json"])}
 
     def eventos_recentes(self, limite: int = 50) -> list[dict]:
         rs = self._con.execute(
