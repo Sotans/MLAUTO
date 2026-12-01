@@ -9,6 +9,7 @@ from anuncios.agentes.esquemas import (
     AtributoValor, Copy, EscolhaCategoria, FichaTecnica, Problema, Rascunho, Revisao,
     SelecaoImagens, preco_para_dict)
 from anuncios.agentes.llm import LLM, imagem_para_conteudo
+from anuncios.agentes.termos import limpar_nome, termos_frequentes
 from anuncios.config import Config
 from anuncios.db import Banco, Status
 from anuncios.imagens import fotos_do_sku
@@ -73,6 +74,24 @@ def _concorrentes_resumo(concorrentes: list[dict]) -> list[dict]:
         "sold_quantity": c.get("sold_quantity"),
         "free_shipping": (c.get("shipping") or {}).get("free_shipping"),
     } for c in concorrentes[:MAX_CONCORRENTES]]
+
+
+MIN_CONCORRENTES_EAN = 5
+
+
+def _buscar_concorrentes(ml, produto) -> list[dict]:
+    """Primeiro pelo EAN (mesmo produto); se vierem poucos, completa pelo nome limpo, sem repetir."""
+    achados: list[dict] = []
+    if produto.ean:
+        achados = list(ml.buscar_concorrentes(produto.ean))
+    if len(achados) < MIN_CONCORRENTES_EAN:
+        vistos = {c.get("id") or c.get("title") for c in achados}
+        for c in ml.buscar_concorrentes(limpar_nome(produto.nome)):
+            chave = c.get("id") or c.get("title")
+            if chave not in vistos:
+                vistos.add(chave)
+                achados.append(c)
+    return achados[:MAX_CONCORRENTES]
 
 
 def _medidas(p) -> tuple[int, tuple[int, int, int]] | None:
@@ -215,13 +234,16 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     # 2. pesquisa
     atributos = ml.atributos_categoria(cat)
     obrigatorios = ml.atributos_obrigatorios(cat)
-    concorrentes = _concorrentes_resumo(ml.buscar_concorrentes(produto.nome))
+    brutos = _buscar_concorrentes(ml, produto)
+    concorrentes = _concorrentes_resumo(brutos)
+    termos = termos_frequentes([c.get("title") or "" for c in brutos])
     tendencias = ml.tendencias(cat)
 
     # 3. copy e ficha
     copy = llm.estruturado(
         "copy", prompts.SISTEMA_COPY,
-        _texto({"produto": dados_prod, "concorrentes": concorrentes, "tendencias": tendencias}), Copy)
+        _texto({"produto": dados_prod, "concorrentes": concorrentes, "termos_frequentes": termos,
+                "tendencias": tendencias}), Copy)
     ficha = llm.estruturado(
         "ficha", prompts.SISTEMA_FICHA,
         _texto({"produto": dados_prod, "categoria": cat,

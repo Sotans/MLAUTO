@@ -312,3 +312,44 @@ def test_prompt_imagens_tem_sequencia_ideal():
     from anuncios.agentes.prompts import SISTEMA_IMAGENS
     for trecho in ("fundo branco: sim", "ângulos", "detalhe", "embalagem"):
         assert trecho in SISTEMA_IMAGENS
+
+
+# ---------------------------------------------------------------- concorrentes e termos
+
+class MLBusca(MLFalso):
+    def __init__(self, por_texto):
+        super().__init__()
+        self.por_texto, self.buscas = por_texto, []
+
+    def buscar_concorrentes(self, texto, limite=20):
+        self.buscas.append(texto)
+        return self.por_texto.get(texto, [])
+
+
+def _item(i, titulo):
+    return {"id": f"MLB{i}", "title": titulo, "price": 10, "sold_quantity": 1, "shipping": {}}
+
+
+def test_busca_concorrentes_pelo_ean_e_completa_pelo_nome(tmp_path, banco):
+    ml = MLBusca({"7891234567895": [_item(1, "Tenda Camping 4 Pessoas")],
+                  "Tenda de Camping": [_item(1, "Tenda Camping 4 Pessoas"), _item(2, "Barraca Tenda Camping")]})
+    aid, deps = montar(tmp_path, banco, ml=ml)
+    gerar_rascunho(aid, deps)
+    assert ml.buscas == ["7891234567895", "Tenda de Camping"]
+    texto = next(c for c in deps.llm.chamadas if c["papel"] == "copy")["conteudo"][0]["text"]
+    assert texto.count("MLB1") <= 1 and "Barraca Tenda Camping" in texto
+    assert '"termos_frequentes": ["tenda", "camping", "tenda camping"]' in texto
+
+
+def test_ean_com_cinco_ou_mais_nao_busca_pelo_nome(tmp_path, banco):
+    ml = MLBusca({"7891234567895": [_item(i, f"Tenda {i}") for i in range(5)]})
+    aid, deps = montar(tmp_path, banco, ml=ml)
+    gerar_rascunho(aid, deps)
+    assert ml.buscas == ["7891234567895"]
+
+
+def test_sem_ean_busca_pelo_nome_limpo(tmp_path, banco):
+    ml = MLBusca({})
+    aid, deps = montar(tmp_path, banco, prod=produto(ean=None, nome="Tenda de Camping - Verde"), ml=ml)
+    gerar_rascunho(aid, deps)
+    assert ml.buscas == ["Tenda de Camping"]
