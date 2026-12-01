@@ -1,6 +1,7 @@
 """Orquestra os agentes e gera o rascunho de um anúncio."""
 import json
 from dataclasses import asdict, dataclass
+from typing import Callable
 from decimal import Decimal
 
 from anuncios.agentes import prompts
@@ -45,6 +46,7 @@ class Dependencias:
     ml: MLClient
     llm: LLM
     cfg: Config
+    coletor: Callable | None = None  # fábrica do coletor da WeDrop (None = não configurado)
 
 
 def _texto(dados) -> list[dict]:
@@ -133,6 +135,10 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     if produto is None:
         raise LookupError(f"Produto {anuncio.sku} não encontrado no catálogo")
     dados_prod = _dados_produto(produto)
+    conteudo_forn = banco.conteudo(produto.sku)
+    if conteudo_forn:
+        dados_prod["descricao_fornecedor"] = conteudo_forn["descricao"]
+        dados_prod["especificacoes_fornecedor"] = conteudo_forn["especificacoes"]
     lt = cfg.preco.listing_type_id
     extras: list[Problema] = []
 

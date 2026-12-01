@@ -236,3 +236,82 @@ def test_app_mostra_erro_de_configuracao(monkeypatch):
     assert not at.exception
     assert any("ML_CLIENT_ID" in e.value for e in at.error)
     assert not at.tabs
+
+
+class ColetorPainelFalso:
+    def __init__(self, deps):
+        self.deps, self.chamadas = deps, []
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def coletar(self, sku, baixar_fotos=True):
+        from anuncios.wedrop.coletor import ConteudoFornecedor, ProdutoNaoEncontrado
+        self.chamadas.append(sku)
+        if sku == "SUMIDO":
+            raise ProdutoNaoEncontrado("SKU SUMIDO não encontrado no catálogo da WeDrop")
+        return ConteudoFornecedor(sku, f"descrição {sku}", {}, None)
+
+
+def test_analisar_coleta_na_wedrop_antes_do_rascunho(deps):
+    for s in ("A", "SUMIDO"):
+        deps.banco.upsert_produto(produto(s))
+    deps.coletor = ColetorPainelFalso(deps)
+    at = abrir(deps)
+    at.multiselect(key="selecao").set_value(["A", "SUMIDO"]).run()
+    next(b for b in at.button if b.label == "Analisar").click()
+    at.run()
+    assert not at.exception
+    assert deps.coletor.chamadas == ["A", "SUMIDO"]
+    assert deps.banco.conteudo("A")["descricao"] == "descrição A"
+    assert any("SUMIDO" in w.value for w in at.warning)
+    assert deps.banco.anuncios()  # análise seguiu mesmo com a falha de coleta
+
+
+def test_aba_fotos_botao_baixar_da_wedrop(deps):
+    deps.banco.upsert_produto(produto("A"))
+    aid = deps.banco.criar_anuncio("A")
+    deps.coletor = ColetorPainelFalso(deps)
+    at = abrir(deps)
+    next(b for b in at.button if b.label == "Baixar da WeDrop").click()
+    at.run()
+    assert not at.exception
+    assert deps.coletor.chamadas == ["A"]
+
+
+def test_aba_fotos_sem_coletor_explica_configuracao(deps):
+    deps.banco.upsert_produto(produto("A"))
+    deps.banco.criar_anuncio("A")
+    at = abrir(deps)
+    assert not any(b.label == "Baixar da WeDrop" for b in at.button)
+    assert any("WEDROP_EMAIL" in c.value for c in at.caption)
+
+
+def test_coletor_configurado_so_com_credenciais(tmp_path, monkeypatch):
+    from anuncios.painel.servicos import montar_coletor
+    from anuncios.wedrop.coletor import ColetorWeDrop
+    cfg = Config.model_validate({"caminhos": {"banco": str(tmp_path / "b.db"),
+                                              "imagens": str(tmp_path / "imgs")}})
+    monkeypatch.delenv("WEDROP_EMAIL", raising=False)
+    monkeypatch.delenv("WEDROP_SENHA", raising=False)
+    assert montar_coletor(cfg, demo=False) is None
+    monkeypatch.setenv("WEDROP_EMAIL", "a@b.c")
+    monkeypatch.setenv("WEDROP_SENHA", "x")
+    c = montar_coletor(cfg, demo=False)()
+    assert isinstance(c, ColetorWeDrop)
+    assert c.sessao == tmp_path / "wedrop_sessao.json" and c.pasta_imagens == tmp_path / "imgs"
+
+
+def test_coletor_demo_gera_zip_valido(tmp_path):
+    import zipfile
+    from anuncios.painel.servicos import montar_coletor
+    cfg = Config.model_validate({"caminhos": {"imagens": str(tmp_path / "imgs")}})
+    with montar_coletor(cfg, demo=True)() as c:
+        r = c.coletar("X1")
+    assert zipfile.is_zipfile(r.zip_path) and r.descricao

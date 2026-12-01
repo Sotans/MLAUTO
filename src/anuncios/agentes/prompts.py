@@ -2,7 +2,10 @@
 
 _FATOS = (
     "Use apenas fatos dos dados do fornecedor; não invente características, medidas, "
-    "materiais, compatibilidades nem certificações. Se um dado não existir, omita-o."
+    "materiais, compatibilidades nem certificações. Se um dado não existir, omita-o. "
+    "Os campos descricao_fornecedor e especificacoes_fornecedor, quando presentes, foram copiados "
+    "da página do produto no fornecedor e contam como fatos (materiais, usos, capacidade, o que acompanha); "
+    "reescreva com suas palavras, sem copiar trechos promocionais nem contatos."
 )
 
 SISTEMA_CATEGORIA = f"""Você é o agente de Categoria/Pesquisa de anúncios do Mercado Livre Brasil.

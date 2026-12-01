@@ -211,3 +211,18 @@ def test_sku_ja_anunciado_no_ml_rejeita_sem_gastar_ia(tmp_path, banco):
     assert a.status == Status.rejeitado
     assert "MLB900" in a.erro
     assert deps.llm.chamadas == []
+
+
+def test_agentes_recebem_descricao_do_fornecedor(tmp_path, banco):
+    from anuncios.wedrop.coletor import ConteudoFornecedor
+    aid, deps = montar(tmp_path, banco)
+    banco.salvar_conteudo(ConteudoFornecedor("S1", "Lona impermeável com costura selada.", {"CAPACIDADE": "4 pessoas"}))
+    gerar_rascunho(aid, deps)
+    for papel in ("copy", "ficha", "revisor"):
+        texto = next(c for c in deps.llm.chamadas if c["papel"] == papel)["conteudo"][0]["text"]
+        assert "Lona impermeável com costura selada." in texto and "4 pessoas" in texto
+
+
+def test_prompt_trata_descricao_do_fornecedor_como_fato():
+    from anuncios.agentes.prompts import SISTEMA_COPY
+    assert "descricao_fornecedor" in SISTEMA_COPY

@@ -11,6 +11,8 @@ from anuncios.catalogo.importador import PlanilhaInvalida
 from anuncios.catalogo.sincronizar import sincronizar
 from anuncios.db import Status
 from anuncios.imagens import skus_sem_fotos
+from anuncios.wedrop.coletor import LoginRecusado
+from anuncios.wedrop.servico import coletar_lote
 from anuncios.painel.estilo import (
     alertas_relevantes, barra_preco_html, nome_status, nomes_alertas, reais)
 
@@ -81,10 +83,38 @@ def _importar(deps: Dependencias) -> None:
         _mostrar_relatorio(st.session_state["relatorio"])
 
 
+def _coletar_wedrop(deps: Dependencias, skus: list[str]) -> None:
+    """Baixa da WeDrop o que faltar (fotos, descrição); falhas viram avisos e não param o fluxo."""
+    if not deps.coletor or not skus:
+        return
+    barra = st.progress(0.0, text="Buscando fotos e descrição na WeDrop...")
+
+    def progresso(i: int, total: int, sku: str) -> None:
+        barra.progress((i - 1) / total, text=f"WeDrop: {sku} ({i}/{total})")
+
+    try:
+        resultado = coletar_lote(skus, deps, progresso=progresso)
+    except LoginRecusado as e:
+        avisar("error", str(e))
+        return
+    except Exception as e:  # noqa: BLE001 - o navegador pode faltar ou a WeDrop pode estar fora do ar
+        avisar("error", f"Coleta na WeDrop falhou: {type(e).__name__}: {e}")
+        return
+    finally:
+        barra.empty()
+    for sku, erro in resultado:
+        if erro:
+            avisar("warning", f"WeDrop, {sku}: {erro}")
+    ok = sum(1 for _, erro in resultado if not erro)
+    if ok:
+        avisar("success", f"WeDrop: {ok} produto(s) com fotos e descrição baixadas.")
+
+
 def _analisar(deps: Dependencias, skus: list[str], existentes: dict) -> None:
     lote = skus[:deps.cfg.tamanho_lote]
     if len(skus) > len(lote):
         avisar("warning", f"Lote limitado a {len(lote)} produtos; {len(skus) - len(lote)} ficaram de fora.")
+    _coletar_wedrop(deps, lote)
     barra = st.progress(0.0, text="Analisando...")
     erros = []
     for i, sku in enumerate(lote, 1):
@@ -141,10 +171,21 @@ def aba_catalogo(deps: Dependencias) -> None:
 def aba_fotos(deps: Dependencias) -> None:
     skus = [a.sku for a in deps.banco.anuncios(Status.em_analise) + deps.banco.anuncios(Status.rascunho)]
     faltando = skus_sem_fotos(deps.cfg.caminhos.imagens, skus)
+    sem_texto = [s for s in skus if deps.banco.conteudo(s) is None]
+    if deps.coletor:
+        if faltando or sem_texto:
+            st.write(f"{len(faltando)} produto(s) sem fotos e {len(sem_texto)} sem a descrição do fornecedor.")
+            if st.button("Baixar da WeDrop", type="primary",
+                         help="Entra na WeDrop, busca cada SKU e baixa o .zip de fotos e a descrição."):
+                _coletar_wedrop(deps, skus)
+                st.rerun()
+    else:
+        st.caption("Para baixar automaticamente, coloque WEDROP_EMAIL e WEDROP_SENHA no arquivo .env "
+                   "e reinicie o painel.")
     if not faltando:
         st.success("Nenhum anúncio em análise ou rascunho está sem fotos.")
         return
-    st.info(f"Baixe o .zip na plataforma e salve em {deps.cfg.caminhos.imagens}/ com o nome {{SKU}}.zip")
+    st.info(f"Ou baixe o .zip na plataforma e salve em {deps.cfg.caminhos.imagens}/ com o nome {{SKU}}.zip")
     nomes = {p.sku: p.nome for p in deps.banco.produtos()}
     st.dataframe([{"SKU": s, "Produto": nomes.get(s, ""), "Arquivo esperado": f"{s}.zip"}
                   for s in faltando], hide_index=True, width="stretch")

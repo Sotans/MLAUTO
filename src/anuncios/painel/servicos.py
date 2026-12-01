@@ -131,6 +131,51 @@ def _config_demo(cfg: Config) -> Config:
         entrada=base / "entrada", imagens=base / "entrada" / "imagens")})
 
 
+class ColetorDemo:
+    """Coletor de mentira: gera um .zip com duas fotos e uma descrição, sem acessar a WeDrop."""
+
+    def __init__(self, pasta_imagens: Path):
+        self.pasta_imagens = Path(pasta_imagens)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def coletar(self, sku: str, baixar_fotos: bool = True):
+        import io
+        import zipfile
+
+        from PIL import Image
+
+        from anuncios.wedrop.coletor import ConteudoFornecedor
+        zip_path = None
+        if baixar_fotos:
+            self.pasta_imagens.mkdir(parents=True, exist_ok=True)
+            zip_path = self.pasta_imagens / f"{sku}.zip"
+            with zipfile.ZipFile(zip_path, "w") as z:
+                for i, cor in enumerate(["white", "#dfe6e0"], 1):
+                    buf = io.BytesIO()
+                    Image.new("RGB", (800, 800), cor).save(buf, "JPEG")
+                    z.writestr(f"foto{i}.jpg", buf.getvalue())
+        return ConteudoFornecedor(sku, "Descrição de demonstração coletada do fornecedor.",
+                                  {"MARCA": "DEMO"}, zip_path)
+
+
+def montar_coletor(cfg: Config, demo: bool):
+    """Fábrica do coletor da WeDrop, ou None quando WEDROP_EMAIL/WEDROP_SENHA não estão no .env."""
+    if demo:
+        return lambda: ColetorDemo(cfg.caminhos.imagens)
+    email, senha = os.environ.get("WEDROP_EMAIL"), os.environ.get("WEDROP_SENHA")
+    if not (email and senha):
+        return None
+    from anuncios.wedrop.coletor import ColetorWeDrop
+    return lambda: ColetorWeDrop(email, senha, pasta_imagens=cfg.caminhos.imagens,
+                                 sessao=cfg.caminhos.banco.parent / "wedrop_sessao.json",
+                                 executable_path=os.environ.get("ANUNCIOS_CHROMIUM") or None)
+
+
 def montar_dependencias() -> Dependencias:
     load_dotenv()
     cfg = carregar_config()
@@ -145,7 +190,8 @@ def montar_dependencias() -> Dependencias:
     c.imagens.mkdir(parents=True, exist_ok=True)
     banco = Banco(c.banco)
     if demo:
-        return Dependencias(banco, MLFalso(), LLMDemo(), cfg)  # type: ignore[arg-type]
+        return Dependencias(banco, MLFalso(), LLMDemo(), cfg,  # type: ignore[arg-type]
+                            coletor=montar_coletor(cfg, demo=True))
     import anthropic
     import httpx
 
@@ -156,4 +202,5 @@ def montar_dependencias() -> Dependencias:
     http = httpx.Client(timeout=30)
     tokens = TokenStore(c.tokens_ml, os.environ["ML_CLIENT_ID"], os.environ["ML_CLIENT_SECRET"],
                         os.environ["ML_REDIRECT_URI"], http)
-    return Dependencias(banco, MLClient(tokens, http), ClaudeLLM(anthropic.Anthropic(), cfg.modelos), cfg)
+    return Dependencias(banco, MLClient(tokens, http), ClaudeLLM(anthropic.Anthropic(), cfg.modelos), cfg,
+                        coletor=montar_coletor(cfg, demo=False))

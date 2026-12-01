@@ -47,6 +47,12 @@ No Windows, use:
 pip install -e .
 ```
 
+4. Instale o navegador usado pelo robô da WeDrop (uma vez só):
+
+```bash
+playwright install chromium
+```
+
 Sempre que abrir um terminal novo, ative o ambiente de novo (passo 2).
 
 ## 2. Criar o aplicativo no Mercado Livre
@@ -77,7 +83,11 @@ ANTHROPIC_API_KEY=sua chave da Anthropic
 ML_CLIENT_ID=Client ID do aplicativo
 ML_CLIENT_SECRET=Client Secret do aplicativo
 ML_REDIRECT_URI=o mesmo endereço cadastrado no aplicativo
+WEDROP_EMAIL=seu e-mail de login na WeDrop
+WEDROP_SENHA=sua senha da WeDrop
 ```
+
+As duas linhas da WeDrop são opcionais: sem elas, o painel funciona, mas você baixa as fotos à mão.
 
 Não compartilhe esse arquivo com ninguém.
 
@@ -125,7 +135,7 @@ O painel abre no navegador, com cinco abas: Catálogo, Fotos pendentes, Aprovaç
 2. Salve a planilha na pasta `entrada/`.
 3. No painel, aba **Catálogo**, escolha a planilha e clique em **Importar planilha**. Veja o relatório de mudanças.
 4. Ainda no **Catálogo**, filtre, marque os produtos (até o tamanho do lote) e clique em **Analisar**.
-5. Aba **Fotos pendentes**: ela lista os produtos sem fotos. Baixe o `.zip` de cada um na plataforma e salve em `entrada/imagens/` com o nome do SKU (veja a regra abaixo).
+5. Fotos e descrição: se a WeDrop estiver configurada no `.env`, o **Analisar** já busca, para cada produto, o `.zip` de fotos e a descrição/especificações na WeDrop antes de gerar o rascunho. A aba **Fotos pendentes** tem o botão **Baixar da WeDrop** para fazer isso sem analisar. Sem a WeDrop configurada, baixe o `.zip` de cada um na plataforma e salve em `entrada/imagens/` com o nome do SKU (veja a regra abaixo).
 6. Aba **Aprovação**: confira cada rascunho (título, descrição, fotos, preço e lucro). Edite se quiser, depois clique em **Aprovar** ou **Rejeitar** (com o motivo). **Gerar de novo** refaz o rascunho. Problemas em vermelho bloqueiam a aprovação. Os marcados com [revisor IA] ou [IA] podem ser liberados por você marcando **Ignorar bloqueios do revisor (IA)** antes de aprovar; as regras fixas (título, descrição, preço abaixo do piso, EAN/SKU repetido etc.) nunca são liberadas.
 7. Ainda em **Aprovação**, clique em **Publicar aprovados**. Os anúncios ficam pausados no Mercado Livre.
 8. Na plataforma do fornecedor: rode a captação de anúncios e aceite a sugestão pelo SKU (mapeamento).
@@ -177,15 +187,20 @@ Abra o arquivo `config.toml` em qualquer editor de texto. Salve e reinicie o pai
 
 Se você já tem um anúncio no Mercado Livre (ativo ou pausado) com o SKU do fornecedor, feito à mão ou por outra ferramenta, o sistema **não cria outro anúncio desse produto e não mexe no antigo**. O ML proíbe anúncios duplicados do mesmo produto pelo mesmo vendedor. A checagem acontece logo no "Analisar", antes de gastar IA: o produto vai para `rejeitado` com o número do anúncio antigo no motivo. Anúncios antigos **finalizados** no ML não contam. Se quiser que o sistema crie um anúncio novo, finalize o antigo no ML e use **Reabrir**.
 
-## Pendência: a plataforma capta anúncios pausados?
+## Robô da WeDrop
 
-Ainda precisa ser confirmado por você, uma vez, com um anúncio real:
+Com `WEDROP_EMAIL` e `WEDROP_SENHA` no `.env`, o sistema usa um navegador invisível para:
 
-1. Publique um anúncio de teste (ele fica pausado).
-2. Na plataforma, rode a captação de anúncios.
-3. Veja se o anúncio pausado aparece e se a sugestão pelo SKU funciona.
+1. Entrar na WeDrop (a sessão fica salva em `data/wedrop_sessao.json`; não faz login a cada produto).
+2. Buscar cada SKU no Catálogo e abrir a página cujo **SKU é exatamente o mesmo** (a busca pode trazer produtos parecidos).
+3. Clicar em **Baixar Todas** e salvar como `entrada/imagens/{SKU}.zip`.
+4. Guardar a **Descrição** e as **Especificações Técnicas**, que os agentes usam como fatos do fornecedor.
 
-Se **não** captar anúncios pausados, o fluxo de publicação precisa ser revisto antes do uso em volume (por exemplo, ativar antes de captar). Não ative anúncios sem mapeamento por conta própria. Avise quem mantém o sistema para ajustar essa etapa.
+Ele vai um produto por vez, com pausa de alguns segundos, e só busca o que falta. Se um SKU não for achado, aparece um aviso e o resto segue. Se a WeDrop recusar o login, aparece um erro pedindo para conferir o `.env`.
+
+Se a WeDrop mudar o site, o robô pode parar de achar os botões; nesse caso, volte a baixar à mão e avise quem mantém o sistema.
+
+Confira os termos de uso da WeDrop sobre acesso automatizado.
 
 ## Problemas comuns
 
