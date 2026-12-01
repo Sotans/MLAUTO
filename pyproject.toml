@@ -16,6 +16,7 @@ dependencies = [
   "pillow",
   "streamlit",
   "python-dotenv",
+  "playwright",
 ]
 
 [project.optional-dependencies]
