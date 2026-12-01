@@ -11,6 +11,7 @@ from anuncios.agentes.esquemas import (
     AtributoValor, Copy, EscolhaCategoria, FichaTecnica, Problema, Rascunho, Revisao,
     SelecaoImagens, preco_para_dict)
 from anuncios.agentes.llm import LLM, imagem_para_conteudo
+from anuncios.agentes.ficha import conferir_atributos, consenso_mesmo_ean, motivo_sem_gtin, resumo_atributos
 from anuncios.agentes.termos import limpar_nome, termos_frequentes
 from anuncios.config import Config
 from anuncios.db import Banco, Status
@@ -20,6 +21,7 @@ from anuncios.preco import ResultadoPreco, calcular_preco
 from anuncios.regras import menciona_garantia, problemas_descricao, problemas_titulo, validar
 
 MAX_FOTOS = 10
+FOTOS_NA_FICHA = 3
 MAX_CONCORRENTES = 20
 
 
@@ -31,7 +33,7 @@ def com_atributos_fixos(atributos: list[AtributoValor], produto) -> list[Atribut
     if produto.marca:
         fixos["BRAND"] = produto.marca
     attrs = [a for a in atributos if a.id not in fixos]
-    return attrs + [AtributoValor(id=k, value_name=v) for k, v in fixos.items()]
+    return attrs + [AtributoValor(id=k, value_name=v, origem="planilha") for k, v in fixos.items()]
 
 
 def frete_fn_para(produto, ml, listing_type_id: str):
@@ -60,14 +62,6 @@ def _dados_produto(p) -> dict:
     d = asdict(p)
     d["custo"] = str(p.custo)
     return d
-
-
-def _atributos_resumo(atributos: list[dict]) -> list[dict]:
-    return [{
-        "id": a.get("id"), "name": a.get("name"),
-        "values": [v.get("name") for v in a.get("values") or []],
-        "tags": a.get("tags"),
-    } for a in atributos]
 
 
 def _concorrentes_resumo(concorrentes: list[dict]) -> list[dict]:
@@ -101,11 +95,12 @@ def _semelhanca(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio()
 
 
-def _buscar_concorrentes(ml, produto) -> list[dict]:
-    """Primeiro pelo EAN (mesmo produto); se vierem poucos, completa pelo nome limpo, sem repetir."""
+def _buscar_concorrentes(ml, produto) -> tuple[list[dict], list[dict]]:
+    """(todos, só_do_ean): primeiro pelo EAN (mesmo produto); se vierem poucos, completa pelo nome limpo."""
     achados: list[dict] = []
     if produto.ean:
         achados = list(ml.buscar_concorrentes(produto.ean))
+    por_ean = achados[:MAX_CONCORRENTES]
     if len(achados) < MIN_CONCORRENTES_EAN:
         vistos = {c.get("id") or c.get("title") for c in achados}
         for c in ml.buscar_concorrentes(limpar_nome(produto.nome)):
@@ -113,7 +108,7 @@ def _buscar_concorrentes(ml, produto) -> list[dict]:
             if chave not in vistos:
                 vistos.add(chave)
                 achados.append(c)
-    return achados[:MAX_CONCORRENTES]
+    return achados[:MAX_CONCORRENTES], por_ean
 
 
 def _medidas(p) -> tuple[int, tuple[int, int, int]] | None:
@@ -260,18 +255,33 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     # 2. pesquisa
     atributos = ml.atributos_categoria(cat)
     obrigatorios = ml.atributos_obrigatorios(cat)
-    brutos = _buscar_concorrentes(ml, produto)
+    brutos, por_ean = _buscar_concorrentes(ml, produto)
+    consenso: list[dict] = []
+    if por_ean:
+        try:
+            consenso = consenso_mesmo_ean(ml.itens([c.get("id") for c in por_ean]))
+        except Exception as e:  # noqa: BLE001 - a ficha segue sem essa fonte
+            aviso("ficha", f"Não consegui ler a ficha dos anúncios com o mesmo EAN ({type(e).__name__}); "
+                           "a ficha usou só o fornecedor e as fotos")
     concorrentes = _concorrentes_resumo(brutos)
     termos = termos_frequentes([c.get("title") or "" for c in brutos])
     tendencias = ml.tendencias(cat)
 
     # 3. ficha técnica, depois título e descrição (o título usa a ficha)
-    ficha = llm.estruturado(
-        "ficha", prompts.SISTEMA_FICHA,
-        _texto({"produto": dados_prod, "categoria": cat,
-                "atributos_categoria": _atributos_resumo(atributos),
-                "obrigatorios": obrigatorios, "concorrentes": concorrentes}), FichaTecnica)
-    attrs = com_atributos_fixos(ficha.atributos, produto)
+    pedido_ficha = _texto({"produto": dados_prod, "categoria": cat,
+                           "atributos_categoria": resumo_atributos(atributos),
+                           "obrigatorios": obrigatorios, "atributos_mesmo_ean": consenso})
+    for f in sorted(fotos_do_sku(cfg.caminhos.imagens, produto.sku), key=_ordem_pre_ia)[:FOTOS_NA_FICHA]:
+        pedido_ficha.append(imagem_para_conteudo(str(f.caminho)))
+    ficha = llm.estruturado("ficha", prompts.SISTEMA_FICHA, pedido_ficha, FichaTecnica)
+    aceitos, reprovados = conferir_atributos(ficha.atributos, atributos, consenso)
+    for msg in reprovados:
+        aviso("ficha", msg)
+    if not produto.ean and "GTIN" in obrigatorios:
+        motivo = motivo_sem_gtin(atributos)
+        if motivo:
+            aceitos.append(motivo)
+    attrs = com_atributos_fixos(aceitos, produto)
     nomes_attr = {a.get("id"): a.get("name") for a in atributos}
     nome_cat = next((c.get("category_name") for c in candidatas if c.get("category_id") == cat), None)
     pedido_copy = _texto({

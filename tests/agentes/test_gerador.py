@@ -32,6 +32,11 @@ class MLFalso:
     def buscar_item_por_sku(self, sku):
         return self.existente
 
+    def itens(self, ids):
+        self.ids_lidos = list(ids)
+        return [{"id": i, "seller_id": n, "attributes": [{"id": "BRAND", "name": "Marca", "value_name": "Acme"}]}
+                for n, i in enumerate(ids)]
+
     def prever_categoria(self, texto):
         if self.erro:
             raise self.erro
@@ -548,3 +553,76 @@ def test_semelhanca_texto_de_dois_mil_caracteres_com_poucas_trocas():
         w[i] = "xyz"
     assert len(base) > 2000
     assert _semelhanca(base, " ".join(w)) >= 0.85
+
+
+
+# ---------------------------------------------------------------- ficha técnica mais rica
+
+def _texto_ficha(deps):
+    return next(c for c in deps.llm.chamadas if c["papel"] == "ficha")["conteudo"]
+
+
+def test_ficha_recebe_consenso_do_mesmo_ean_e_fotos(tmp_path, banco):
+    ml = MLBusca({"7891234567895": [_item(1, "Tenda A"), _item(2, "Tenda B")]})
+    aid, deps = montar(tmp_path, banco, ml=ml)
+    gerar_rascunho(aid, deps)
+    assert ml.ids_lidos == ["MLB1", "MLB2"]
+    conteudo = _texto_ficha(deps)
+    assert '"atributos_mesmo_ean": [{"id": "BRAND"' in conteudo[0]["text"]
+    assert sum(1 for b in conteudo if b["type"] == "image") == 2  # só há 2 fotos no teste
+
+
+def test_ficha_no_maximo_tres_fotos(tmp_path, banco):
+    _fotos(tmp_path, [(f"f{i}.jpg", "white", 600) for i in range(5)])
+    aid, deps = montar(tmp_path, banco, fotos=())
+    gerar_rascunho(aid, deps)
+    assert sum(1 for b in _texto_ficha(deps) if b["type"] == "image") == 3
+
+
+def test_concorrentes_da_busca_por_nome_nao_entram_no_consenso(tmp_path, banco):
+    ml = MLBusca({"Tenda de Camping": [_item(7, "Tenda X"), _item(8, "Tenda Y")]})
+    aid, deps = montar(tmp_path, banco, ml=ml)
+    gerar_rascunho(aid, deps)
+    assert getattr(ml, "ids_lidos", []) == []
+    assert '"atributos_mesmo_ean": []' in _texto_ficha(deps)[0]["text"]
+
+
+def test_falha_ao_ler_anuncios_do_mesmo_ean_segue_com_aviso(tmp_path, banco):
+    ml = MLBusca({"7891234567895": [_item(1, "Tenda A")]})
+    ml.itens = lambda ids: (_ for _ in ()).throw(MLErro(500, "fora"))
+    aid, deps = montar(tmp_path, banco, ml=ml)
+    r = gerar_rascunho(aid, deps)
+    assert any(p.campo == "ficha" and "mesmo EAN" in p.mensagem for p in r.problemas)
+
+
+def test_atributo_reprovado_vira_aviso_e_origem_guardada(tmp_path, banco):
+    resp = respostas(ficha=FichaTecnica(atributos=[
+        AtributoValor(id="BRAND", value_name="Acme", origem="fornecedor"),
+        AtributoValor(id="INVENTADO", value_name="x", origem="foto")]))
+    aid, deps = montar(tmp_path, banco, resp=resp)
+    r = gerar_rascunho(aid, deps)
+    assert any(p.campo == "ficha" and "INVENTADO" in p.mensagem for p in r.problemas)
+    assert {a.id: a.origem for a in r.atributos}["SELLER_SKU"] == "planilha"
+
+
+def test_sem_ean_com_gtin_obrigatorio_preenche_motivo(tmp_path, banco):
+    class MLGtin(MLFalso):
+        def atributos_categoria(self, cat):
+            return super().atributos_categoria(cat) + [
+                {"id": "GTIN", "name": "Código universal", "tags": {"required": True}},
+                {"id": "EMPTY_GTIN_REASON", "name": "Motivo", "value_type": "list",
+                 "values": [{"id": "2", "name": "O produto não tem código cadastrado"}]}]
+
+        def atributos_obrigatorios(self, cat):
+            return ["BRAND", "GTIN"]
+    aid, deps = montar(tmp_path, banco, prod=produto(ean=None), ml=MLGtin())
+    r = gerar_rascunho(aid, deps)
+    d = {a.id: a.value_name for a in r.atributos}
+    assert d["EMPTY_GTIN_REASON"] == "O produto não tem código cadastrado" and "GTIN" not in d
+    assert not any("GTIN" in p.mensagem for p in r.problemas)
+
+
+def test_prompt_ficha_fontes_e_origem():
+    from anuncios.agentes.prompts import SISTEMA_FICHA
+    for trecho in ("atributos_mesmo_ean", "origem", "cor, formato", "relevancia"):
+        assert trecho in SISTEMA_FICHA

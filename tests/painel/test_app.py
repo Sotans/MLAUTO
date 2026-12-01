@@ -175,7 +175,7 @@ def test_erro_publicacao_sem_item_volta_para_rascunho(deps):
 
 def test_erro_publicacao_com_item_descarta_e_avisa(deps):
     aid = erro_publicacao(deps, item="MLB-DEMO-0009")
-    deps.ml.itens["MLB-DEMO-0009"] = "paused"
+    deps.ml.status_itens["MLB-DEMO-0009"] = "paused"
     at = abrir(deps)
     assert any("O item pode estar ativo no ML" in w.value for w in at.warning)
     assert not any(b.label == "Voltar para rascunho" for b in at.button)
@@ -184,7 +184,7 @@ def test_erro_publicacao_com_item_descarta_e_avisa(deps):
     assert not at.exception
     a = deps.banco.anuncio(aid)
     assert a.status == Status.rascunho and a.ml_item_id is None
-    assert deps.ml.itens["MLB-DEMO-0009"] == "closed"
+    assert deps.ml.status_itens["MLB-DEMO-0009"] == "closed"
 
 
 def test_reabrir_rejeitado_no_painel(deps):
@@ -370,3 +370,10 @@ def test_demo_imagens_le_nome_com_metadados():
                 {"type": "text", "text": "Arquivo: a.jpg | 800x800 px | fundo branco: sim"}]
     sel = LLMDemo().estruturado("imagens", "", conteudo, SelecaoImagens)
     assert sel.ordem == ["a.jpg"]
+
+
+def test_demo_ml_le_anuncios_do_mesmo_ean():
+    ml = MLFalso()
+    ids = [c["id"] for c in ml.buscar_concorrentes("7891234567895")]
+    itens = ml.itens(ids)
+    assert len(itens) == len(ids) and all("seller_id" in i and i["attributes"] for i in itens)

@@ -36,7 +36,7 @@ class MLFalso:
 
     def __init__(self):
         self.chamadas: list = []
-        self.itens: dict[str, str] = {}
+        self.status_itens: dict[str, str] = {}
         self.skus: dict[str, str] = {}
         self.falhar_categoria_para: set[str] = set()  # textos que fazem a categoria falhar
 
@@ -54,8 +54,12 @@ class MLFalso:
         return ["SELLER_SKU"]
 
     def buscar_concorrentes(self, texto, limite=20):
-        return [{"title": f"{texto} - concorrente {i}", "price": 80 + i * 5, "sold_quantity": 10 * i,
-                 "shipping": {"free_shipping": True}} for i in range(1, 4)]
+        return [{"id": f"MLB-DEMO-C{i}", "title": f"{texto} - concorrente {i}", "price": 80 + i * 5,
+                 "sold_quantity": 10 * i, "shipping": {"free_shipping": True}} for i in range(1, 4)]
+
+    def itens(self, ids):
+        return [{"id": i, "seller_id": n, "attributes": [{"id": "MODEL", "name": "Modelo", "value_name": "Padrão"}]}
+                for n, i in enumerate(ids)]
 
     def tendencias(self, cat):
         return ["kit", "reforçado", "premium"]
@@ -72,8 +76,8 @@ class MLFalso:
 
     def criar_item(self, payload):
         self.chamadas.append("criar_item")
-        item_id = f"MLB-DEMO-{len(self.itens) + 1:04d}"
-        self.itens[item_id] = "paused"
+        item_id = f"MLB-DEMO-{len(self.status_itens) + 1:04d}"
+        self.status_itens[item_id] = "paused"
         sku = next((a["value_name"] for a in payload["attributes"] if a["id"] == "SELLER_SKU"), "")
         self.skus[sku] = item_id
         return {"id": item_id, "status": "paused"}
@@ -83,14 +87,14 @@ class MLFalso:
 
     def mudar_status_item(self, item_id, status):
         self.chamadas.append(("mudar_status_item", item_id, status))
-        self.itens[item_id] = status
+        self.status_itens[item_id] = status
 
     def status_item(self, item_id):
-        return self.itens.get(item_id, "paused")
+        return self.status_itens.get(item_id, "paused")
 
     def buscar_item_por_sku(self, sku):
         item = self.skus.get(sku)
-        return item if item and self.itens.get(item) != "closed" else None
+        return item if item and self.status_itens.get(item) != "closed" else None
 
 
 class LLMDemo(LLMFalso):

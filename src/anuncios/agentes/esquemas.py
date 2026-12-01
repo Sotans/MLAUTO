@@ -26,6 +26,8 @@ class Copy(BaseModel):
 class AtributoValor(BaseModel):
     id: str
     value_name: str
+    # de onde veio o valor; nunca é enviado ao ML (o payload usa só id e value_name)
+    origem: Literal["planilha", "fornecedor", "foto", "mesmo_ean"] | None = None
 
 
 class FichaTecnica(BaseModel):

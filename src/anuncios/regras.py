@@ -98,6 +98,8 @@ def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
 
     presentes = {a.id for a in r.atributos}
     for oid in obrigatorios:
+        if oid == "GTIN" and "EMPTY_GTIN_REASON" in presentes:
+            continue  # produto sem código de barras, com o motivo que o ML aceita
         if oid not in presentes:
             add("atributos", f"Atributo obrigatório ausente: {oid}")
 

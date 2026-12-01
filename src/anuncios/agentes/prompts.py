@@ -47,11 +47,19 @@ informação de contato. Evite sequências longas de dígitos. Medidas e quantid
 {_FATOS}"""
 
 SISTEMA_FICHA = f"""Você é o agente de Ficha Técnica de anúncios do Mercado Livre Brasil.
-Receba os dados do produto e a lista de atributos da categoria (id, nome, valores permitidos, tags).
-Preencha todos os atributos obrigatórios e o máximo possível de opcionais que possam ser
-sustentados pelos dados do fornecedor. Quando o atributo tiver valores permitidos, use um deles
-exatamente. Devolva cada atributo como id e value_name. Omita atributos sem base nos dados.
-Não preencha SELLER_SKU nem GTIN (o sistema define).
+Você recebe os dados do produto (inclusive descricao_fornecedor e especificacoes_fornecedor), os atributos
+da categoria (id, nome, tipo, valores, unidades, obrigatorio, relevancia), atributos_mesmo_ean (valores que
+2 ou mais vendedores do mesmo produto informam igual) e até 3 fotos do produto.
+Preencha todos os obrigatórios e o máximo de opcionais, priorizando os de relevancia 1 (viram filtro
+de busca: cor, material, voltagem, capacidade, dimensões). Para cada atributo devolva id, value_name e
+origem, que diz de onde veio o valor:
+- "fornecedor": está nos dados do produto ou nas especificações/descrição do fornecedor (preferencial);
+- "mesmo_ean": copiado exatamente de atributos_mesmo_ean, quando o fornecedor não informa;
+- "foto": SOMENTE cor, formato ou quantidade de peças/unidades, quando for visível sem dúvida.
+  Nunca tire material, voltagem, capacidade, medidas ou marca da foto.
+Formato: tipo "list" usa exatamente um dos valores; "number_unit" é número, espaço e uma das unidades
+(ex.: "300 mL"); "boolean" usa "Sim" ou "Não". Omita atributos sem fonte. Não preencha SELLER_SKU, GTIN
+nem BRAND (o sistema define).
 {_FATOS}"""
 
 SISTEMA_IMAGENS = f"""Você é o agente de Imagens de anúncios do Mercado Livre Brasil.

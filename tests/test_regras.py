@@ -132,3 +132,10 @@ def test_descricao_com_garantia_gera_aviso():
 
 def test_garantido_nao_dispara_aviso_de_garantia():
     assert ("descricao", "aviso") not in msgs(run(rascunho(descricao="Encaixe garantido e firme.")))
+
+
+def test_gtin_obrigatorio_aceita_motivo_sem_gtin():
+    from anuncios.agentes.esquemas import AtributoValor
+    r = rascunho(atributos=[AtributoValor(id="BRAND", value_name="Acme"),
+                            AtributoValor(id="EMPTY_GTIN_REASON", value_name="O produto não tem código cadastrado")])
+    assert not any("GTIN" in p.mensagem for p in validar(r, produto(), ["BRAND", "GTIN"], set(), Config()))
