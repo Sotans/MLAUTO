@@ -51,6 +51,13 @@ def problemas_titulo(titulo: str, cfg: Config) -> list[str]:
     return ps
 
 
+_RE_GARANTIA = re.compile(r"\bgarantia")
+
+
+def menciona_garantia(descricao: str) -> bool:
+    return bool(_RE_GARANTIA.search(_norm(descricao)))
+
+
 def problemas_descricao(descricao: str) -> list[str]:
     """Regras fixas da descrição que bloqueiam a aprovação."""
     if not descricao.strip():
@@ -86,7 +93,7 @@ def validar(r: Rascunho, produto: ProdutoCatalogo, obrigatorios: list[str],
 
     for msg in problemas_descricao(r.descricao):
         add("descricao", msg)
-    if "garantia" in _norm(r.descricao):
+    if menciona_garantia(r.descricao):
         add("descricao", "Descrição menciona garantia, que a loja não oferece", "aviso")
 
     presentes = {a.id for a in r.atributos}

@@ -128,3 +128,7 @@ def test_descricao_vazia_bloqueia():
 
 def test_descricao_com_garantia_gera_aviso():
     assert ("descricao", "aviso") in msgs(run(rascunho(descricao="Tenda resistente. Garantia de 90 dias.")))
+
+
+def test_garantido_nao_dispara_aviso_de_garantia():
+    assert ("descricao", "aviso") not in msgs(run(rascunho(descricao="Encaixe garantido e firme.")))

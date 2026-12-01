@@ -17,7 +17,7 @@ from anuncios.db import Banco, Status
 from anuncios.imagens import fotos_do_sku
 from anuncios.ml.cliente import MLClient
 from anuncios.preco import ResultadoPreco, calcular_preco
-from anuncios.regras import problemas_descricao, problemas_titulo, validar
+from anuncios.regras import menciona_garantia, problemas_descricao, problemas_titulo, validar
 
 MAX_FOTOS = 10
 MAX_CONCORRENTES = 20
@@ -80,6 +80,13 @@ def _concorrentes_resumo(concorrentes: list[dict]) -> list[dict]:
 
 MIN_CONCORRENTES_EAN = 5
 LIMIAR_SEMELHANCA = 0.85
+MAX_CARACTERES_SEMELHANCA = 5000  # limita o custo da comparação (quadrática no pior caso)
+
+
+def _descricao_com_problema(descricao: str, conteudo_forn: dict | None) -> bool:
+    """Bloqueio, menção a garantia ou cópia quase literal da WeDrop."""
+    return bool(problemas_descricao(descricao) or menciona_garantia(descricao) or (
+        conteudo_forn and _semelhanca(descricao, conteudo_forn["descricao"]) >= LIMIAR_SEMELHANCA))
 
 
 def _semelhanca(a: str, b: str) -> float:
@@ -89,7 +96,9 @@ def _semelhanca(a: str, b: str) -> float:
         return " ".join("".join(c for c in d if not unicodedata.combining(c)).casefold().split())
     if not a.strip() or not b.strip():
         return 0.0
-    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
+    na, nb = norm(a)[:MAX_CARACTERES_SEMELHANCA], norm(b)[:MAX_CARACTERES_SEMELHANCA]
+    # autojunk=False: com o padrão, letras comuns viram "lixo" em textos longos e a semelhança despenca
+    return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio()
 
 
 def _buscar_concorrentes(ml, produto) -> list[dict]:
@@ -274,10 +283,11 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
     if reprovado:  # uma nova tentativa, dizendo o que estava errado
         pedido_copy = pedido_copy + [{"type": "text", "text": (
             f"O título anterior foi reprovado: \"{copy.titulo}\". Problemas: {'; '.join(reprovado)}. "
-            "Escreva outro título e a descrição seguindo todas as regras.")}]
+            "Escreva outro título seguindo todas as regras; repita a descrição se ela já estava correta.")}]
         nova = llm.estruturado("copy", prompts.SISTEMA_COPY, pedido_copy, Copy)
-        # só o título falhou: uma descrição que já passava nas regras é mantida
-        copy = nova if problemas_descricao(copy.descricao) else nova.model_copy(update={"descricao": copy.descricao})
+        # só o título falhou: a primeira descrição é mantida se não tinha nenhum problema
+        copy = nova if _descricao_com_problema(copy.descricao, conteudo_forn) else \
+            nova.model_copy(update={"descricao": copy.descricao})
     if conteudo_forn and _semelhanca(copy.descricao, conteudo_forn["descricao"]) >= LIMIAR_SEMELHANCA:
         aviso("descricao", "Descrição muito parecida com a da WeDrop; peça para gerar de novo ou reescreva "
                            "com outras palavras")

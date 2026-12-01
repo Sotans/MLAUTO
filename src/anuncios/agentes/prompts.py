@@ -34,8 +34,8 @@ Proibido no título: termos promocionais ("promoção", "oferta", "frete grátis
 
 Descrição, no padrão das descrições da WeDrop (texto corrido, tom de benefício e uso):
 - Se houver descricao_fornecedor, use-a como modelo: mesma ordem de ideias, mesmo tom e tamanho
-  parecido, mas REESCREVA com suas palavras; não copie frases. Mantenha todos os fatos dela e não
-  acrescente nenhum que não esteja nos dados ou na ficha.
+  parecido, mas REESCREVA com suas palavras; não copie frases. Mantenha todos os fatos dela (exceto garantia, prazo, envio e nota fiscal)
+  e não acrescente nenhum que não esteja nos dados ou na ficha.
 - Sem descricao_fornecedor, escreva 2 ou 3 parágrafos nesse estilo usando só a ficha e os dados.
 - Use com naturalidade 2 a 4 das palavras_chave do título.
 - Texto puro, parágrafos separados por uma linha em branco, sem HTML, listas com símbolos ou títulos.

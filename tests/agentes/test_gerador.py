@@ -498,3 +498,53 @@ def test_prompt_descricao_padrao_wedrop_sem_garantia():
     from anuncios.agentes.prompts import SISTEMA_COPY
     for trecho in ("mesma ordem de ideias", "Não mencione garantia", "palavras_chave"):
         assert trecho in SISTEMA_COPY
+
+
+def test_semelhanca_em_texto_longo():
+    from anuncios.agentes.gerador import _semelhanca
+    base = ("Perfeita para quem quer preparar café, chá e infusões de forma prática, rápida e com muito "
+            "mais sabor. Com um sistema de prensa eficiente, ela permite extrair melhor os aromas e óleos "
+            "naturais do pó, resultando em uma bebida mais encorpada e intensa, ideal para usar em casa, "
+            "no trabalho ou até em viagens. Seu corpo em vidro facilita visualizar o preparo e a quantidade, "
+            "enquanto a estrutura externa em plástico protege e garante firmeza no manuseio diário.")
+    quase = base.replace("Perfeita", "Ótima").replace("rápida", "ágil").replace("diário", "do dia a dia")
+    assert len(base) > 300
+    assert _semelhanca(base, quase) >= 0.85
+    assert _semelhanca(base, "Cafeteira de vidro para o dia a dia.") < 0.85
+    assert _semelhanca("", base) == 0.0
+
+
+def test_nova_tentativa_troca_primeira_descricao_com_garantia(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    deps.llm = LLMSequencia({**respostas(), "copy": [
+        Copy(titulo="x" * 70, descricao="Tenda resistente. Garantia de 90 dias."),
+        Copy(titulo="Tenda de Camping Acme 4 Pessoas", descricao="Tenda resistente para acampar.")]})
+    r = gerar_rascunho(aid, deps)
+    assert r.descricao == "Tenda resistente para acampar."
+
+
+def test_pedido_de_nova_tentativa_e_so_do_titulo(tmp_path, banco):
+    aid, deps = montar(tmp_path, banco)
+    deps.llm = LLMSequencia({**respostas(), "copy": [_copy("x" * 70), _copy("Tenda de Camping Acme 4 Pessoas")]})
+    gerar_rascunho(aid, deps)
+    pedido = [c for c in deps.llm.chamadas if c["papel"] == "copy"][1]["conteudo"][-1]["text"]
+    assert "Escreva outro título" in pedido and "Escreva outro título e a descrição" not in pedido
+
+
+def test_prompt_descricao_exclui_garantia_dos_fatos_mantidos():
+    from anuncios.agentes.prompts import SISTEMA_COPY
+    assert "exceto garantia, prazo, envio e nota fiscal" in SISTEMA_COPY
+
+
+def test_semelhanca_texto_de_dois_mil_caracteres_com_poucas_trocas():
+    import random
+    from anuncios.agentes.gerador import _semelhanca
+    random.seed(1)
+    palavras = ("cafeteira vidro prensa café aroma sabor encorpada viagem trabalho casa plástico firmeza "
+                "preparo quantidade óleos naturais infusões prática rápida intensa").split()
+    base = " ".join(random.choice(palavras) for _ in range(300))
+    w = base.split()
+    for i in range(0, len(w), 20):
+        w[i] = "xyz"
+    assert len(base) > 2000
+    assert _semelhanca(base, " ".join(w)) >= 0.85
