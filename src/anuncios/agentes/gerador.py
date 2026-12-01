@@ -102,6 +102,58 @@ def msg_ja_anunciado(item_id: str) -> str:
             "e não altera o anúncio antigo.")
 
 
+def _ordem_pre_ia(f) -> tuple:
+    """Fundo branco primeiro, depois maior resolução (menor lado), depois nome."""
+    return (not f.fundo_branco, -min(f.largura, f.altura), f.caminho.name)
+
+
+def _escolher_fotos(produto, dados_prod: dict, deps: "Dependencias", aviso) -> tuple[list[str], bool]:
+    """Escolhe e ordena as fotos; devolve (imagens, principal_conforme)."""
+    llm, cfg = deps.llm, deps.cfg
+    fotos = sorted(fotos_do_sku(cfg.caminhos.imagens, produto.sku), key=_ordem_pre_ia)
+    if not fotos:
+        if not produto.imagem_url:
+            aviso("imagens", "sem .zip de fotos")
+            return [], True
+        aviso("imagens", "sem .zip de fotos; usando apenas a imagem principal do catálogo")
+        conteudo = _texto({"produto": dados_prod})
+        conteudo.append(imagem_para_conteudo(produto.imagem_url))
+        sel = llm.estruturado("imagens", prompts.SISTEMA_IMAGENS, conteudo, SelecaoImagens)
+        if sel.observacoes.strip():
+            aviso("imagens", f"Agente de imagens: {sel.observacoes.strip()}")
+        return [produto.imagem_url], sel.principal_conforme
+
+    usadas = fotos[:MAX_FOTOS]
+    conteudo = _texto({"produto": dados_prod})
+    for f in usadas:
+        conteudo.append({"type": "text", "text": (
+            f"Arquivo: {f.caminho.name} | {f.largura}x{f.altura} px | "
+            f"fundo branco: {'sim' if f.fundo_branco else 'não'}")})
+        conteudo.append(imagem_para_conteudo(str(f.caminho)))
+    sel = llm.estruturado("imagens", prompts.SISTEMA_IMAGENS, conteudo, SelecaoImagens)
+    if sel.observacoes.strip():
+        aviso("imagens", f"Agente de imagens: {sel.observacoes.strip()}")
+    por_nome = {f.caminho.name: f for f in usadas}
+    # só as fotos que o agente escolheu, na ordem dele (as demais foram rejeitadas)
+    escolhidas = [por_nome[n] for n in dict.fromkeys(sel.ordem) if n in por_nome]
+    if not escolhidas:
+        aviso("imagens", "Agente de imagens não selecionou fotos; revise as imagens")
+        if produto.imagem_url:
+            return [produto.imagem_url], sel.principal_conforme
+        escolhidas = list(usadas)
+    if not escolhidas[0].fundo_branco:
+        branca = next((f for f in escolhidas if f.fundo_branco), None)
+        if branca:
+            escolhidas.remove(branca)
+            escolhidas.insert(0, branca)
+            aviso("imagens", f"Foto principal trocada por {branca.caminho.name}, que tem fundo branco")
+        else:
+            aviso("imagens", "Nenhuma foto com fundo branco; use a ferramenta de imagens do Mercado Livre "
+                             "na foto principal")
+    # a troca automática resolve o fundo; o julgamento da IA continua valendo para texto/logo/moldura
+    return [str(f.caminho.resolve()) for f in escolhidas], sel.principal_conforme
+
+
 def gerar_rascunho(anuncio_id: int, deps: Dependencias) -> Rascunho:
     banco, ml, llm, cfg = deps.banco, deps.ml, deps.llm, deps.cfg
     anuncio = banco.anuncio(anuncio_id)
@@ -190,35 +242,7 @@ def _gerar(anuncio, deps: Dependencias) -> Rascunho:
         preco = preco_para_dict(ResultadoPreco(zero, zero, zero, zero, zero, zero, True))
 
     # 5. imagens
-    fotos = sorted(fotos_do_sku(cfg.caminhos.imagens, produto.sku), key=lambda f: f.caminho.name)
-    imagens: list[str] = []
-    if fotos:
-        usadas = fotos[:MAX_FOTOS]
-        conteudo = _texto({"produto": dados_prod})
-        for f in usadas:
-            conteudo.append({"type": "text", "text": f"Arquivo: {f.caminho.name}"})
-            conteudo.append(imagem_para_conteudo(str(f.caminho)))
-        sel = llm.estruturado("imagens", prompts.SISTEMA_IMAGENS, conteudo, SelecaoImagens)
-        por_nome = {f.caminho.name: f for f in usadas}
-        # só as fotos que o agente escolheu, na ordem dele (as demais foram rejeitadas)
-        nomes = [n for n in dict.fromkeys(sel.ordem) if n in por_nome]
-        if nomes:
-            imagens = [str(por_nome[n].caminho.resolve()) for n in nomes]
-        else:
-            aviso("imagens", "Agente de imagens não selecionou fotos; revise as imagens")
-            imagens = [produto.imagem_url] if produto.imagem_url else \
-                [str(f.caminho.resolve()) for f in usadas]
-        principal_ok = sel.principal_conforme
-    elif produto.imagem_url:
-        aviso("imagens", "sem .zip de fotos; usando apenas a imagem principal do catálogo")
-        conteudo = _texto({"produto": dados_prod})
-        conteudo.append(imagem_para_conteudo(produto.imagem_url))
-        sel = llm.estruturado("imagens", prompts.SISTEMA_IMAGENS, conteudo, SelecaoImagens)
-        imagens = [produto.imagem_url]
-        principal_ok = sel.principal_conforme
-    else:
-        aviso("imagens", "sem .zip de fotos")
-        principal_ok = True
+    imagens, principal_ok = _escolher_fotos(produto, dados_prod, deps, aviso)
     if not principal_ok:
         aviso("imagens", "Foto principal pode não atender às regras do ML (fundo branco)")
 

@@ -36,12 +36,20 @@ Não preencha SELLER_SKU nem GTIN (o sistema define).
 {_FATOS}"""
 
 SISTEMA_IMAGENS = f"""Você é o agente de Imagens de anúncios do Mercado Livre Brasil.
-Você recebe fotos do fornecedor, cada uma precedida pelo seu nome de arquivo. Escolha e ordene as
-fotos que representam fielmente o produto, da melhor para a pior, devolvendo os nomes de arquivo
-exatamente como informados em `ordem`. Verifique a foto principal (a primeira): precisa de fundo
-branco, boa resolução, produto centralizado e sem texto, logotipo, marca d'água ou moldura.
-Marque principal_conforme como falso se a foto principal não cumprir essas regras e explique em
-observacoes. Descarte fotos que não mostram o produto real.
+Você recebe fotos do fornecedor. Antes de cada foto vem uma linha com o nome do arquivo, o tamanho em
+pixels e se a borda é branca, por exemplo "Arquivo: a.jpg | 1200x1200 px | fundo branco: sim".
+Escolha e ordene as fotos que representam fielmente o produto e devolva os nomes de arquivo exatamente
+como informados em `ordem`, nesta sequência ideal:
+1. Principal: fundo branco, produto inteiro, centralizado e ocupando a maior parte da foto, sem texto,
+   logotipo, marca d'água ou moldura. Prefira as marcadas "fundo branco: sim" e as de maior resolução.
+2. Outros ângulos do produto (frente, lado, costas).
+3. Foto de detalhe (acabamento, material, botões, encaixes).
+4. Escala ou uso (produto em uso ou ao lado de algo conhecido).
+5. Foto da embalagem ou do conteúdo da caixa, se houver.
+Descarte fotos repetidas ou quase iguais, de baixa resolução e as que não mostram o produto real.
+Marque principal_conforme como falso se a primeira foto tiver texto, logotipo, marca d'água, moldura ou
+não mostrar o produto com clareza, e explique em observacoes. Use observacoes também para dizer o que
+descartou e por quê, em uma ou duas frases.
 {_FATOS}"""
 
 SISTEMA_REVISOR = f"""Você é o Revisor final de anúncios do Mercado Livre Brasil.

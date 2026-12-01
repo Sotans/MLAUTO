@@ -226,3 +226,89 @@ def test_agentes_recebem_descricao_do_fornecedor(tmp_path, banco):
 def test_prompt_trata_descricao_do_fornecedor_como_fato():
     from anuncios.agentes.prompts import SISTEMA_COPY
     assert "descricao_fornecedor" in SISTEMA_COPY
+
+
+# ---------------------------------------------------------------- fotos (fundo branco, ordem)
+
+def _fotos(tmp_path, specs):
+    """specs: [(nome, cor, lado)]; cria as fotos na pasta do SKU S1."""
+    pasta = tmp_path / "imgs" / "S1"
+    pasta.mkdir(parents=True, exist_ok=True)
+    for nome, cor, lado in specs:
+        img = Image.new("RGB", (lado, lado), cor)
+        if cor == "white":  # produto no meio de um fundo branco
+            from PIL import ImageDraw
+            ImageDraw.Draw(img).rectangle([lado // 4, lado // 4, 3 * lado // 4, 3 * lado // 4], fill="navy")
+        img.save(pasta / nome)
+
+
+def _nomes_enviados(deps):
+    c = next(c for c in deps.llm.chamadas if c["papel"] == "imagens")["conteudo"]
+    return [b["text"] for b in c if b["type"] == "text" and b["text"].startswith("Arquivo:")]
+
+
+def test_fotos_ordenadas_fundo_branco_e_resolucao_antes_da_ia(tmp_path, banco):
+    _fotos(tmp_path, [("a_ambiente.jpg", "olive", 1200), ("b_branca_peq.jpg", "white", 600),
+                      ("c_branca_grande.jpg", "white", 1200)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["a_ambiente.jpg"], principal_conforme=False, observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    gerar_rascunho(aid, deps)
+    enviados = _nomes_enviados(deps)
+    assert enviados[0].startswith("Arquivo: c_branca_grande.jpg") and "1200x1200 px" in enviados[0]
+    assert "fundo branco: sim" in enviados[0]
+    assert enviados[1].startswith("Arquivo: b_branca_peq.jpg")
+    assert enviados[2].startswith("Arquivo: a_ambiente.jpg") and "fundo branco: não" in enviados[2]
+
+
+def test_no_maximo_dez_fotos_as_melhores(tmp_path, banco):
+    _fotos(tmp_path, [(f"x{i:02d}.jpg", "olive", 600) for i in range(10)] + [("z_branca.jpg", "white", 600)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["z_branca.jpg"], principal_conforme=True, observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    gerar_rascunho(aid, deps)
+    enviados = _nomes_enviados(deps)
+    assert len(enviados) == 10 and enviados[0].startswith("Arquivo: z_branca.jpg")
+
+
+def test_promove_foto_branca_escolhida_para_principal(tmp_path, banco):
+    _fotos(tmp_path, [("amb.jpg", "olive", 800), ("branca.jpg", "white", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["amb.jpg", "branca.jpg"], principal_conforme=False,
+                                            observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    assert [p.rsplit("/", 1)[-1] for p in r.imagens] == ["branca.jpg", "amb.jpg"]
+    assert any("branca.jpg" in p.mensagem and p.severidade == "aviso" for p in r.problemas)
+    assert not any("fundo branco" in p.mensagem and "Nenhuma" in p.mensagem for p in r.problemas)
+
+
+def test_sem_foto_branca_avisa_ferramenta_do_ml(tmp_path, banco):
+    _fotos(tmp_path, [("amb.jpg", "olive", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["amb.jpg"], principal_conforme=True, observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    avisos = [p for p in r.problemas if "Nenhuma foto com fundo branco" in p.mensagem]
+    assert len(avisos) == 1 and avisos[0].severidade == "aviso"
+    assert "ferramenta de imagens do Mercado Livre" in avisos[0].mensagem
+
+
+def test_nao_promove_foto_branca_descartada(tmp_path, banco):
+    _fotos(tmp_path, [("amb.jpg", "olive", 800), ("branca.jpg", "white", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["amb.jpg"], principal_conforme=True, observacoes=""))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    assert [p.rsplit("/", 1)[-1] for p in r.imagens] == ["amb.jpg"]
+    assert any("Nenhuma foto com fundo branco" in p.mensagem for p in r.problemas)
+
+
+def test_observacoes_do_agente_de_imagens_viram_aviso(tmp_path, banco):
+    _fotos(tmp_path, [("branca.jpg", "white", 800)])
+    resp = respostas(imagens=SelecaoImagens(ordem=["branca.jpg"], principal_conforme=True,
+                                            observacoes="Foto 2 tem marca d'água; descartada."))
+    aid, deps = montar(tmp_path, banco, resp=resp, fotos=())
+    r = gerar_rascunho(aid, deps)
+    assert any("marca d'água" in p.mensagem and p.campo == "imagens" for p in r.problemas)
+
+
+def test_prompt_imagens_tem_sequencia_ideal():
+    from anuncios.agentes.prompts import SISTEMA_IMAGENS
+    for trecho in ("fundo branco: sim", "ângulos", "detalhe", "embalagem"):
+        assert trecho in SISTEMA_IMAGENS
